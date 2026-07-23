@@ -1,0 +1,40 @@
+flowchart LR
+    ROOT("PluginScannerEngine/"):::dir
+    ROOT --> PKG("Package.swift"):::swift
+    ROOT --> ARCH("architecture.mmd"):::file
+    ROOT --> CARG("Cargo.toml"):::file
+
+    ROOT --> SRC("Sources/"):::dir
+    SRC --> FM("PluginFileManager.swift"):::swift
+    SRC --> VEN("VendorBundleHandler.swift"):::swift
+    SRC --> REG1("PluginFamily.swift"):::swift
+    SRC --> REG2("PluginRegistryResolver.swift"):::swift
+    SRC --> REG3("PluginSetManager.swift"):::swift
+    SRC --> CLI2("main.swift (CLI)"):::swift
+    SRC --> VIEW("Views/"):::dir
+    SRC --> VM("ViewModels/"):::dir
+    SRC --> UTIL("Utilities/"):::dir
+
+    ROOT --> PC("pluginizer-core/"):::dir
+    PC --> PCAR("Cargo.toml"):::file
+    PC --> PF("plugin_format.rs"):::rust
+    PC --> PP("plugin_path.rs"):::rust
+    PC --> PI("plugin_info.rs"):::rust
+    PC --> PDAW("daw_monitor.rs"):::rust
+    PC --> PTOG("toggle.rs"):::rust
+    PC --> PVEN("vendor_bundle.rs"):::rust
+    PC --> PREG("plugin_registry.rs"):::rust
+    PC --> PSET("plugin_set.rs"):::rust
+    PC --> PSCAN("scanner.rs"):::rust
+
+    ROOT --> ST("src-tauri/"):::dir
+    ST --> STCAR("Cargo.toml"):::file
+    ST --> STMD("main.rs"):::rust
+    ST --> STCM("commands.rs"):::rust
+    ST --> STCF("tauri.conf.json"):::file
+    ST --> STBL("build.rs"):::file
+
+    classDef dir fill:#555,color:#fff,stroke:#333
+    classDef file fill:#666,color:#fff,stroke:#333
+    classDef swift fill:#2d8a4e,color:#fff,stroke:#333
+    classDef rust fill:#a0522d,color:#fff,stroke:#333

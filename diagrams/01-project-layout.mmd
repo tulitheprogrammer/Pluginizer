@@ -1,0 +1,45 @@
+flowchart LR
+    subgraph SWIFT["Swift (macOS-only)"]
+        direction TB
+        SW_PKG["Package.swift"]
+        subgraph SW_SRC["Sources/"]
+            FM["PluginFileManager/"]
+            REG["PluginRegistry/"]
+            CLI["PluginScannerEngine/main.swift"]
+            APP["PluginizerApp/Views/ & ViewModels/"]
+        end
+    end
+
+    subgraph RUST["Rust (macOS + Windows + Linux)"]
+        direction TB
+        subgraph CORE["pluginizer-core/"]
+            R_FMT["plugin_format.rs"]
+            R_PATH["plugin_path.rs"]
+            R_INFO["plugin_info.rs"]
+            R_DAW["daw_monitor.rs"]
+            R_TOG["toggle.rs"]
+            R_VEND["vendor_bundle.rs"]
+            R_REG["plugin_registry.rs"]
+            R_SET["plugin_set.rs"]
+            R_SCAN["scanner.rs"]
+        end
+        subgraph TAURI["src-tauri/"]
+            T_CMD["commands.rs"]
+            T_MAIN["main.rs"]
+            T_CONF["tauri.conf.json"]
+            T_FE["Frontend (JS/TS/Svelte)"]
+        end
+    end
+
+    CLI -.-> FM
+    APP -.-> FM
+    APP -.-> REG
+    REG -.-> FM
+    T_CMD -.->|calls| CORE
+    T_FE -.->|invoke() IPC| T_CMD
+
+    style SWIFT fill:#1a3a2a,color:#fff
+    style RUST fill:#3a1a0a,color:#fff
+    style CORE fill:#5a2a1a,color:#fff
+    style TAURI fill:#2a2a5a,color:#fff
+    style SW_SRC fill:#1a5a3a,color:#fff

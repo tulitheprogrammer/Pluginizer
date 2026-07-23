@@ -80,20 +80,25 @@ class PluginLibraryViewModel: ObservableObject {
 
     // MARK: Computed groupings
 
-    var categories: [(String, [PluginFamily])] {
+    var categories: [(PluginCategory, [PluginFamily])] {
         Dictionary(grouping: families) { family in
-            family.availableFormats.map { $0.rawValue.uppercased() }
-                .sorted()
-                .joined(separator: ", ")
+            family.category
         }
-        .sorted { $0.key < $1.key }
+        .sorted { lhs, rhs in
+            let order: [PluginCategory: Int] = [
+                .instrument: 0,
+                .dynamicEffect: 1,
+                .timeEffect: 2,
+                .utility: 3,
+                .unknown: 4,
+            ]
+            return (order[lhs.key] ?? 5) < (order[rhs.key] ?? 5)
+        }
     }
 
-    var familiesByCategory: [String: [PluginFamily]] {
+    var familiesByCategory: [PluginCategory: [PluginFamily]] {
         Dictionary(grouping: families) { family in
-            family.availableFormats.map { $0.rawValue.uppercased() }
-                .sorted()
-                .joined(separator: ", ")
+            family.category
         }
     }
 

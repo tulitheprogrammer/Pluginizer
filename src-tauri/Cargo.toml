@@ -1,0 +1,18 @@
+[package]
+name = "pluginizer-tauri"
+version = "0.1.0"
+edition = "2021"
+description = "Pluginizer Tauri desktop application"
+
+[dependencies]
+pluginizer-core = { path = "../pluginizer-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[lib]
+name = "pluginizer_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]

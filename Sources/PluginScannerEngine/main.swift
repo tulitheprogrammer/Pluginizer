@@ -34,7 +34,7 @@ actor PluginScanner {
         return enumerateBundles(root: root)
     }
 
-    /// Read Info.plist from a bundle and extract name, identifier, version.
+    /// Read Info.plist from a bundle and extract name, identifier, version, and category.
     func readPlist(at url: URL) async -> ScannedPlugin? {
         let plistURL = url.appending(path: "Contents/Info.plist")
         guard let dict = NSDictionary(contentsOf: plistURL),
@@ -52,12 +52,20 @@ actor PluginScanner {
         else if ext == "clap" { format = .clap }
         else { return nil }
 
+        let category = PluginCategory.detect(
+            from: dict,
+            name: name,
+            identifier: identifier,
+            format: format
+        )
+
         let info = PluginInfo(
             name: name,
             identifier: identifier,
             version: version,
             format: format,
-            path: url.path
+            path: url.path,
+            category: category
         )
 
         // Check if toggled off — look for (dir) (Unused)/<name>

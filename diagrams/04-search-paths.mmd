@@ -1,0 +1,25 @@
+flowchart LR
+    subgraph MACOS["macOS"]
+        MAC_VST3("/Library/Audio/Plug-Ins/VST3")
+        MAC_AU("/Library/Audio/Plug-Ins/Components")
+        MAC_CLAP("/Library/Audio/Plug-Ins/CLAP")
+        MAC_USER("~/Library/Audio/Plug-Ins/{VST3,Components,CLAP}")
+    end
+
+    subgraph WINDOWS["Windows"]
+        WIN1("%COMMONPROGRAMFILES%\\VST3")
+        WIN2("%APPDATA%\\VST3")
+        WIN3("%PROGRAMFILES%\\VSTPlugIns")
+        WIN4("%PROGRAMFILES(X86)%\\VSTPlugIns")
+    end
+
+    subgraph LINUX["Linux"]
+        LNX1("/usr/lib/vst3")
+        LNX2("/usr/local/lib/vst3")
+        LNX3("~/.vst3")
+        LNX4("~/.clap")
+    end
+
+    DETECT("PluginPath::discover_directories()") --> MACOS
+    DETECT --> WINDOWS
+    DETECT --> LINUX

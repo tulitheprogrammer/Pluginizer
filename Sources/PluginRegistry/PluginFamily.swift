@@ -28,6 +28,12 @@ public struct PluginFamily: Codable, Sendable, Identifiable {
         Set(variants.map(\.info.format))
     }
 
+    /// The canonical category, derived from the first variant's metadata.
+    /// All variants of a given family should share the same category.
+    public var category: PluginCategory {
+        variants.first?.info.category ?? .unknown
+    }
+
     /// `true` when every variant is enabled (none sit in an `(Unused)` directory).
     public var isFullyEnabled: Bool {
         variants.allSatisfy { $0.unusedPath == nil }

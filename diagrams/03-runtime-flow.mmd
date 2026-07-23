@@ -1,0 +1,47 @@
+flowchart TB
+    START(("User opens app")) --> SCAN
+
+    subgraph SCAN["Phase 1 - Scan"]
+        direction TB
+        S1("PluginPath::discover_directories()") --> S2("Walk each directory")
+        S2 --> S3{File extension?}
+        S3 -->|.vst3 / .component / .clap| S4("Read Contents/Info.plist")
+        S3 -->|.bundle| S5("WavesBundleHandler.scan()")
+        S4 --> S6("ScannedPlugin { info, unused_path }")
+        S5 --> S6
+        S6 --> S7("PluginRegistryResolver.resolve()")
+        S7 --> S8("Vec<PluginFamily>")
+    end
+
+    S8 --> UI
+
+    subgraph UI["Phase 2 - View / Toggle"]
+        direction TB
+        U1("Display families in grid/list") --> U2{User clicks toggle}
+        U2 -->|Enable| U3("toggle_plugin_state(path, true)")
+        U2 -->|Disable| U4("toggle_plugin_state(path, false)")
+        U3 --> U5{is_any_daw_running()?}
+        U4 --> U5
+        U5 -->|Yes| U6("Error: DAW is running")
+        U5 -->|No| U7("mv bundle (Unused)/bundle")
+        U7 --> U8("Update in-memory state")
+        U8 --> U1
+    end
+
+    UI --> PROFILES
+
+    subgraph PROFILES["Phase 3 - Profiles"]
+        direction TB
+        P1{User action}
+        P1 -->|Save current state| P2("PluginSetManager.create_profile()")
+        P2 --> P3("Serialise to JSON")
+        P3 --> P4("Write to App Support/Pluginizer/name.json")
+        P1 -->|Apply saved profile| P5("PluginSetManager.load()")
+        P5 --> P6("PluginSetManager.compute_delta()")
+        P6 --> P7{"current != target?"}
+        P7 -->|No change| P8("Nothing to do")
+        P7 -->|Changes needed| P9("PluginSetManager.apply()")
+        P9 --> P10("toggle_plugin_state() x N")
+        P10 --> P8
+        P1 -->|Delete profile| P11("remove .json file")
+    end

@@ -96,13 +96,16 @@ public struct PluginInfo: Codable, Sendable {
     public let version: String
     public let format: PluginFormat
     public let path: String
+    /// Functional category determined during scanning.
+    public let category: PluginCategory
 
-    public init(name: String, identifier: String, version: String, format: PluginFormat, path: String) {
+    public init(name: String, identifier: String, version: String, format: PluginFormat, path: String, category: PluginCategory = .unknown) {
         self.name = name
         self.identifier = identifier
         self.version = version
         self.format = format
         self.path = path
+        self.category = category
     }
 }
 

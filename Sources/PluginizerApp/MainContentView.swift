@@ -7,14 +7,14 @@ import PluginRegistry
 enum SidebarItem: Hashable, Identifiable {
     case allPlugins
     case management
-    case category(String)
+    case category(PluginCategory)
     case vendor(String)
 
     var id: String {
         switch self {
         case .allPlugins:              "all"
         case .management:              "management"
-        case .category(let name):      "cat:\(name)"
+        case .category(let cat):       "cat:\(cat.rawValue)"
         case .vendor(let name):        "vendor:\(name)"
         }
     }
@@ -23,7 +23,7 @@ enum SidebarItem: Hashable, Identifiable {
         switch self {
         case .allPlugins:              "All Plugins"
         case .management:              "Management"
-        case .category(let name):      name
+        case .category(let cat):       cat.displayName
         case .vendor(let name):        name
         }
     }
@@ -32,7 +32,7 @@ enum SidebarItem: Hashable, Identifiable {
         switch self {
         case .allPlugins:              "square.grid.3x2"
         case .management:              "tray.full"
-        case .category:                "folder"
+        case .category(let cat):       cat.sfSymbol
         case .vendor:                  "building.2"
         }
     }
@@ -199,8 +199,8 @@ struct MainContentView: View {
         switch selectedItem {
         case .none, .allPlugins, .management:
             source = library.families
-        case .category(let name):
-            source = library.familiesByCategory[name] ?? []
+        case .category(let cat):
+            source = library.familiesByCategory[cat] ?? []
         case .vendor(let name):
             source = library.familiesByVendor[name] ?? []
         }
@@ -377,7 +377,15 @@ struct PluginCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header row
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 10) {
+                // Category icon
+                Image(systemName: family.category.sfSymbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.accentColor)
+                    .frame(width: 32, height: 32)
+                    .background(Color.accentColor.opacity(0.12))
+                    .cornerRadius(6)
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(family.name)
                         .font(.headline)

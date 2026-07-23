@@ -1,0 +1,22 @@
+[package]
+name = "pluginizer-core"
+version = "0.1.0"
+edition = "2021"
+description = "Rust core library for Pluginizer — plugin detection, toggle, and profile management"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+plist = "1.7"
+log = "0.4"
+regex = "1"
+thiserror = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sysinfo = "0.33"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+sysinfo = "0.33"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sysinfo = "0.33"

@@ -1,0 +1,7 @@
+flowchart TB
+    START{"What do you want to do?"}
+    START -->|"Run the macOS app"| MAC("cd PluginScannerEngine && swift run PluginizerApp")
+    START -->|"Run Rust tests"| RUST("cd pluginizer-core && cargo test")
+    START -->|"Build Tauri desktop app"| TAU("npm create tauri-app && cargo tauri dev")
+    START -->|"Understand the logic"| LOGIC("Read: 1. toggle.rs / PluginFileManager.swift 2. plugin_set.rs / PluginSetManager.swift 3. scanner.rs / main.swift")
+    START -->|"Add a platform path"| FIX("Edit plugin_path.rs add #[cfg] block")

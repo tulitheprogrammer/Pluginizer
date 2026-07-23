@@ -1,0 +1,53 @@
+flowchart TB
+    subgraph LEGEND["Legend"]
+        SW("Swift module"):::swift
+        RS("Rust module"):::rust
+        BOTH("Does same thing"):::both
+    end
+
+    subgraph LAYER1["Layer 1 - Formats & Paths"]
+        FMT_SW("PluginFormat enum"):::swift
+        FMT_RS("plugin_format.rs"):::rust
+        PATH_SW("PluginPath (macOS)"):::swift
+        PATH_RS("plugin_path.rs (macOS / Win / Linux)"):::rust
+    end
+
+    subgraph LAYER2["Layer 2 - Scanning & Metadata"]
+        INFO_SW("PluginInfo / ScannedPlugin"):::swift
+        INFO_RS("plugin_info.rs"):::rust
+        SCAN_SW("PluginScanner (main.swift)"):::swift
+        SCAN_RS("scanner.rs"):::rust
+        WAVES_SW("WavesDirectoryHandler"):::swift
+        WAVES_RS("vendor_bundle.rs"):::rust
+    end
+
+    subgraph LAYER3["Layer 3 - Toggle & DAW Guard"]
+        DAW_SW("isAnyDAWRunning() (NSWorkspace)"):::swift
+        DAW_RS("daw_monitor.rs (sysinfo)"):::rust
+        TOG_SW("togglePluginState() (Unused) mover"):::swift
+        TOG_RS("toggle.rs (Unused) mover"):::rust
+    end
+
+    subgraph LAYER4["Layer 4 - Family Grouping"]
+        FAM_SW("PluginFamily / RegistryResolver"):::swift
+        FAM_RS("plugin_registry.rs / RegistryResolver"):::rust
+    end
+
+    subgraph LAYER5["Layer 5 - Profiles"]
+        SET_SW("PluginSetManager CRUD + delta + apply"):::swift
+        SET_RS("plugin_set.rs CRUD + delta + apply"):::rust
+    end
+
+    FMT_SW & FMT_RS -.-> BOTH
+    PATH_SW & PATH_RS -.-> BOTH
+    INFO_SW & INFO_RS -.-> BOTH
+    SCAN_SW & SCAN_RS -.-> BOTH
+    WAVES_SW & WAVES_RS -.-> BOTH
+    DAW_SW & DAW_RS -.-> BOTH
+    TOG_SW & TOG_RS -.-> BOTH
+    FAM_SW & FAM_RS -.-> BOTH
+    SET_SW & SET_RS -.-> BOTH
+
+    classDef swift fill:#2d8a4e,color:#fff,stroke:#1e6b3b
+    classDef rust fill:#a0522d,color:#fff,stroke:#8b4513
+    classDef both fill:#555,color:#fff,stroke:#333,stroke-dasharray:3 2

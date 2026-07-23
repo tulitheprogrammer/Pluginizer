@@ -1,0 +1,15 @@
+flowchart LR
+    subgraph SWIFT_BUILD["swift build"]
+        SRC("Sources/") --> CLI("PluginScannerEngine CLI")
+        SRC --> APP("PluginizerApp.app")
+        CLI -->|macOS only| MAC_OUT("macOS")
+        APP -->|macOS only| MAC_OUT
+    end
+
+    subgraph CARGO_BUILD["cargo build / cargo tauri build"]
+        CORE("pluginizer-core/") --> LIB("libpluginizer_core.a")
+        TAURI("src-tauri/") --> TARGET{"cargo tauri build"}
+        TARGET -->|macOS| DMG(".app / .dmg")
+        TARGET -->|Windows| MSI(".msi / .exe")
+        TARGET -->|Linux| APPK(".AppImage / .deb")
+    end

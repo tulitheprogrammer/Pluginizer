@@ -1,0 +1,8 @@
+[
+  {
+    "label": "Start Lore AI",
+    "command": "lore run --bg",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+]
