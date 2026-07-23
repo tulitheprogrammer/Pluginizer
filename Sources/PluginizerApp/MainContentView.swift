@@ -1,0 +1,583 @@
+import SwiftUI
+import PluginFileManager
+import PluginRegistry
+
+// MARK: - Sidebar Item
+
+enum SidebarItem: Hashable, Identifiable {
+    case allPlugins
+    case management
+    case category(String)
+    case vendor(String)
+
+    var id: String {
+        switch self {
+        case .allPlugins:              "all"
+        case .management:              "management"
+        case .category(let name):      "cat:\(name)"
+        case .vendor(let name):        "vendor:\(name)"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .allPlugins:              "All Plugins"
+        case .management:              "Management"
+        case .category(let name):      name
+        case .vendor(let name):        name
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .allPlugins:              "square.grid.3x2"
+        case .management:              "tray.full"
+        case .category:                "folder"
+        case .vendor:                  "building.2"
+        }
+    }
+}
+
+// MARK: - Main Content View
+
+struct MainContentView: View {
+    @EnvironmentObject private var library: PluginLibraryViewModel
+    @State private var selectedItem: SidebarItem? = .allPlugins
+    @State private var searchText = ""
+    @State private var showSaveProfileAlert = false
+    @State private var newProfileName = ""
+    @State private var profileToDelete: String? = nil
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
+        } detail: {
+            detailView
+        }
+    }
+
+    // MARK: Sidebar
+
+    private var sidebar: some View {
+        List(selection: $selectedItem) {
+            Section("Library") {
+                SidebarRow(item: .allPlugins, count: library.families.count)
+                SidebarRow(item: .management, count: 0)
+            }
+
+            Section("Categories") {
+                ForEach(library.categories, id: \.0) { cat, families in
+                    SidebarRow(item: .category(cat), count: families.count)
+                }
+            }
+
+            Section("Vendors") {
+                ForEach(library.vendors, id: \.0) { vendor, families in
+                    SidebarRow(item: .vendor(vendor), count: families.count)
+                }
+            }
+
+            // Profiles section
+            Section("Profiles") {
+                if library.profileNames.isEmpty {
+                    Text("No saved profiles")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+                } else {
+                    ForEach(library.profileNames, id: \.self) { name in
+                        HStack {
+                            Label(name, systemImage: "rectangle.stack")
+                                .lineLimit(1)
+
+                            Spacer()
+
+                            if library.currentActiveProfile == name {
+                                Image(systemName: "checkmark")
+                                    .font(.caption)
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+                        .contextMenu {
+                            Button("Apply") {
+                                library.applyProfile(named: name)
+                            }
+                            Button("Delete…") {
+                                profileToDelete = name
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    showSaveProfileAlert = true
+                } label: {
+                    Label("Save Current State…", systemImage: "plus")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 4)
+            }
+        }
+        #if os(macOS)
+        .listStyle(.sidebar)
+        #endif
+        .searchable(text: $searchText, placement: .sidebar)
+        .alert("Save Profile", isPresented: $showSaveProfileAlert) {
+            TextField("Profile name", text: $newProfileName)
+            Button("Save") {
+                let name = newProfileName.trimmingCharacters(in: CharacterSet.whitespaces)
+                guard !name.isEmpty else { return }
+                library.saveCurrentStateAsProfile(named: name)
+                newProfileName = ""
+            }
+            Button("Cancel", role: .cancel) {
+                newProfileName = ""
+            }
+        } message: {
+            Text("Capture the current plugin enable/disable state as a named profile.")
+        }
+        .alert("Delete Profile?", isPresented: .init(
+            get: { profileToDelete != nil },
+            set: { if !$0 { profileToDelete = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                if let name = profileToDelete {
+                    library.deleteProfile(named: name)
+                }
+                profileToDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
+                profileToDelete = nil
+            }
+        } message: {
+            Text("This will permanently delete the profile \"\(profileToDelete ?? "")\". This does not affect your plugins.")
+        }
+    }
+
+    // MARK: Detail
+
+    @ViewBuilder
+    private var detailView: some View {
+        VStack(spacing: 0) {
+            // DAW warning banner
+            if library.isDAWActive {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.yellow)
+                    Text("A DAW is running — toggling and profile changes are disabled.")
+                        .font(.caption)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color(nsColor: .controlBackgroundColor))
+            }
+
+            if library.isLoading {
+                LoadingGridView()
+            } else if !library.errorMessage.isEmpty {
+                ContentUnavailableView(
+                    "Scan Error",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(library.errorMessage)
+                )
+            } else if selectedItem == .management {
+                MainManagementWindow()
+            } else {
+                GridInspectorView(
+                    families: filteredFamilies,
+                    searchText: searchText
+                )
+            }
+        }
+    }
+
+    private var filteredFamilies: [PluginFamily] {
+        let source: [PluginFamily]
+        switch selectedItem {
+        case .none, .allPlugins, .management:
+            source = library.families
+        case .category(let name):
+            source = library.familiesByCategory[name] ?? []
+        case .vendor(let name):
+            source = library.familiesByVendor[name] ?? []
+        }
+
+        guard !searchText.isEmpty else { return source }
+        return source.filter { f in
+            f.name.localizedCaseInsensitiveContains(searchText)
+            || f.identifierRoot.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+}
+
+// MARK: - Loading Skeleton Grid
+
+/// Placeholder cards shown during the async scan process.
+private struct LoadingGridView: View {
+    private let columns = [
+        GridItem(.adaptive(minimum: 300, maximum: 380), spacing: 12)
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                HStack {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                    Text("Scanning plugins…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 8)
+
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        SkeletonCard()
+                    }
+                }
+                .padding()
+                .redacted(reason: .placeholder)
+            }
+        }
+    }
+}
+
+private struct SkeletonCard: View {
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .frame(width: 140, height: 14)
+                    RoundedRectangle(cornerRadius: 4)
+                        .frame(width: 100, height: 10)
+                }
+                Spacer()
+                HStack(spacing: 4) {
+                    ForEach(0..<2, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 8)
+                            .frame(width: 36, height: 16)
+                    }
+                }
+            }
+
+            Divider()
+
+            ForEach(0..<2, id: \.self) { _ in
+                HStack(spacing: 6) {
+                    Circle().frame(width: 6, height: 6)
+                    RoundedRectangle(cornerRadius: 4).frame(width: 50, height: 10)
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 4).frame(width: 40, height: 10)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                RoundedRectangle(cornerRadius: 4).frame(width: 80, height: 12)
+                Spacer()
+                RoundedRectangle(cornerRadius: 10).frame(width: 36, height: 20)
+            }
+        }
+        .padding(12)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+        )
+        .opacity(pulse ? 0.5 : 1.0)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                pulse.toggle()
+            }
+        }
+    }
+}
+
+// MARK: - Sidebar Row
+
+private struct SidebarRow: View {
+    let item: SidebarItem
+    let count: Int
+
+    var body: some View {
+        Label {
+            HStack {
+                Text(item.label)
+                Spacer()
+                Text("\(count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        } icon: {
+            Image(systemName: item.icon)
+        }
+        .tag(item)
+    }
+}
+
+// MARK: - Grid Inspector View
+
+struct GridInspectorView: View {
+    let families: [PluginFamily]
+    let searchText: String
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 300, maximum: 380), spacing: 12)
+    ]
+
+    var body: some View {
+        ScrollView {
+            if families.isEmpty {
+                ContentUnavailableView(
+                    searchText.isEmpty ? "No Plugins" : "No Results",
+                    systemImage: searchText.isEmpty ? "square.grid.3x2" : "magnifyingglass",
+                    description: Text(searchText.isEmpty
+                        ? "Run a scan to discover installed plugins."
+                        : "No plugins match \"\(searchText)\".")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(families) { family in
+                        PluginCardView(family: family)
+                            .transition(.opacity)
+                    }
+                }
+                .padding()
+                .animation(.easeInOut(duration: 0.2), value: families.count)
+            }
+        }
+        .navigationTitle(gridTitle)
+    }
+
+    private var gridTitle: String {
+        families.count == 1 ? "1 Plugin" : "\(families.count) Plugins"
+    }
+}
+
+// MARK: - Plugin Card View
+
+struct PluginCardView: View {
+    let family: PluginFamily
+
+    @EnvironmentObject private var library: PluginLibraryViewModel
+    @State private var diskBytes: Int64 = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header row
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(family.name)
+                        .font(.headline)
+                        .lineLimit(1)
+
+                    Text(family.identifierRoot)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 8)
+
+                // Format badges
+                HStack(spacing: 4) {
+                    ForEach(Array(family.availableFormats).sorted(by: { $0.rawValue < $1.rawValue }), id: \.rawValue) { format in
+                        FormatBadge(format: format)
+                    }
+                }
+            }
+
+            Divider()
+
+            // Variant list (version + disk per variant)
+            ForEach(Array(family.variants.enumerated()), id: \.offset) { _, variant in
+                VariantRow(variant: variant, diskBytes: diskBytes / Int64(max(family.variants.count, 1)))
+            }
+
+            // Footer: aggregated disk footprint + toggle
+            HStack {
+                Label {
+                    Text(ByteCountFormatter.string(fromByteCount: diskBytes, countStyle: .file))
+                        .font(.caption)
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "internaldrive")
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                ToggleButton(
+                    isOn: family.isFullyEnabled,
+                    disabled: library.isDAWActive
+                ) {
+                    Task { await library.toggleFamily(family, enable: !family.isFullyEnabled) }
+                }
+            }
+        }
+        .padding(12)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+        )
+        .task {
+            diskBytes = await DiskFootprint.totalSize(for: family.variants.map(\.info.path))
+        }
+    }
+}
+
+// MARK: - Variant Row
+
+private struct VariantRow: View {
+    let variant: ScannedPlugin
+    let diskBytes: Int64
+
+    var body: some View {
+        HStack(spacing: 6) {
+            // Status indicator
+            Circle()
+                .fill(variant.unusedPath == nil ? Color.green : Color.orange)
+                .frame(width: 6, height: 6)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(formatDisplayName(variant.info.format))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("v\(variant.info.version)")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
+
+            Spacer()
+
+            if diskBytes > 0 {
+                Text(ByteCountFormatter.string(fromByteCount: diskBytes, countStyle: .file))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    private func formatDisplayName(_ format: PluginFormat) -> String {
+        switch format {
+        case .vst3: return "VST3"
+        case .au:   return "Audio Unit"
+        case .clap: return "CLAP"
+        case .waves: return "Waves"
+        }
+    }
+}
+
+// MARK: - Format Badge (polished)
+
+struct FormatBadge: View {
+    let format: PluginFormat
+
+    var body: some View {
+        Label {
+            Text(format.rawValue.uppercased())
+                .font(.caption2)
+                .fontWeight(.semibold)
+        } icon: {
+            Image(systemName: iconName)
+                .font(.caption2)
+        }
+        .foregroundStyle(badgeColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(badgeColor.opacity(0.12))
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(badgeColor.opacity(0.25), lineWidth: 0.5)
+        )
+    }
+
+    private var iconName: String {
+        switch format {
+        case .vst3: return "cube"
+        case .au:   return "waveform"
+        case .clap: return "sparkle"
+        case .waves: return "wave.3.left"
+        }
+    }
+
+    private var badgeColor: Color {
+        switch format {
+        case .vst3: return .blue
+        case .au:   return .purple
+        case .clap: return .orange
+        case .waves: return .mint
+        }
+    }
+}
+
+// MARK: - Custom Toggle Button (pointing-hand cursor)
+
+/// A custom toggle that reliably shows a pointing-hand cursor.
+/// Uses drawn shapes instead of `ToggleStyle(.switch)` to avoid NSSwitch event capture.
+private struct ToggleButton: View {
+    let isOn: Bool
+    let disabled: Bool
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        ZStack {
+            // Track
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(disabled
+                    ? Color(nsColor: .disabledControlTextColor).opacity(0.15)
+                    : (isOn ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(Color(nsColor: .separatorColor).opacity(disabled ? 0.3 : 0.5), lineWidth: 0.5)
+                )
+                .frame(width: 30, height: 18)
+
+            // Thumb
+            Circle()
+                .fill(disabled
+                    ? Color(nsColor: .disabledControlTextColor).opacity(0.4)
+                    : Color(nsColor: .controlTextColor)
+                )
+                .frame(width: 12, height: 12)
+                .shadow(color: .black.opacity(disabled ? 0 : 0.1), radius: 1, y: 0.5)
+                .offset(x: isOn ? 7 : -7)
+        }
+        .animation(.interpolatingSpring(stiffness: 300, damping: 20), value: isOn)
+        .padding(4)
+        .contentShape(Rectangle())
+        .onTapGesture { action() }
+        .onHover { inside in
+            if inside {
+                NSCursor.pointingHand.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .opacity(disabled ? 0.5 : 1)
+        .allowsHitTesting(!disabled)
+    }
+}
