@@ -28,6 +28,41 @@ enum ScannerError: Error, LocalizedError {
 
 // MARK: - PluginLibraryViewModel
 
+// MARK: - Sort Order
+
+enum PluginSortField: String, CaseIterable, Identifiable, Sendable {
+    case name = "Name"
+    case size = "Size"
+    case format = "Type"
+    case modified = "Last Modified"
+    case added = "Last Added"
+    case versionStatus = "Needs Update"
+    case duplicates = "Duplicates"
+
+    var id: String { rawValue }
+}
+
+enum PluginSortDirection: String, CaseIterable, Identifiable, Sendable {
+    case ascending = "Ascending"
+    case descending = "Descending"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .ascending:  "arrow.up"
+        case .descending: "arrow.down"
+        }
+    }
+}
+
+struct PluginSortOrder: Sendable {
+    var field: PluginSortField = .name
+    var direction: PluginSortDirection = .ascending
+
+    var id: String { "\(field.rawValue)-\(direction.rawValue)" }
+}
+
 @MainActor
 class PluginLibraryViewModel: ObservableObject {
     @Published var families: [PluginFamily] = []
@@ -37,8 +72,15 @@ class PluginLibraryViewModel: ObservableObject {
     @Published var currentActiveProfile: String? = nil
     @Published var isDAWActive = false
     @Published var dawAlertMessage: String?
+    /// Pre-computed total disk size per family (keyed by family id).
+    @Published var familyDiskSizes: [String: Int64] = [:]
+    /// Family IDs that have at least one variant at an older version than cached.
+    @Published var outdatedFamilyIDs: Set<String> = []
+    /// Whether to filter and show only plugins that exist in multiple formats.
+    @Published var showDuplicatesOnly = false
 
     let profileManager = PluginSetManager()
+    private let versionCache = VersionCache()
     private var dawMonitor: DAWProcessMonitor?
     private var fsObserver: FileSystemObserverService?
     private var observerCancellables = Set<AnyCancellable>()
@@ -46,7 +88,12 @@ class PluginLibraryViewModel: ObservableObject {
 
     // MARK: Init
 
-    nonisolated init() {}
+    nonisolated init() {
+        // Load version cache from disk
+        Task { @MainActor in
+            versionCache.load()
+        }
+    }
 
     /// Wire up the DAW monitor and file-system observer.
     func attachObserver() {
@@ -120,6 +167,49 @@ class PluginLibraryViewModel: ObservableObject {
         families.reduce(0) { $0 + $1.variants.count }
     }
 
+    /// Number of families that have at least one outdated variant.
+    var outdatedCount: Int {
+        families.filter { outdatedFamilyIDs.contains($0.id) }.count
+    }
+
+    /// Return the cached latest version for a family (identifier root), if any.
+    func latestVersion(for familyID: String) -> String? {
+        versionCache.latestVersion(for: familyID)
+    }
+
+    /// Sort families by the given sort order (assigns a new array to trigger publish).
+    func sortFamilies(by order: PluginSortOrder) {
+        families = families.sorted { lhs, rhs in
+            let result: Bool
+            switch order.field {
+            case .name:
+                result = lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            case .size:
+                let lSize = familyDiskSizes[lhs.id] ?? 0
+                let rSize = familyDiskSizes[rhs.id] ?? 0
+                result = lSize < rSize
+            case .format:
+                result = lhs.availableFormats.sorted(by: { $0.rawValue < $1.rawValue }).first?.rawValue ?? ""
+                    < rhs.availableFormats.sorted(by: { $0.rawValue < $1.rawValue }).first?.rawValue ?? ""
+            case .modified:
+                let ld = lhs.variants.compactMap(\.info.modificationDate).max() ?? .distantPast
+                let rd = rhs.variants.compactMap(\.info.modificationDate).max() ?? .distantPast
+                result = ld < rd
+            case .added:
+                let ld = lhs.variants.compactMap(\.info.creationDate).min() ?? .distantPast
+                let rd = rhs.variants.compactMap(\.info.creationDate).min() ?? .distantPast
+                result = ld < rd
+            case .versionStatus:
+                let lOutdated = outdatedFamilyIDs.contains(lhs.id)
+                let rOutdated = outdatedFamilyIDs.contains(rhs.id)
+                result = lOutdated && !rOutdated  // outdated first
+            case .duplicates:
+                result = lhs.variants.count > rhs.variants.count  // more formats first
+            }
+            return order.direction == .ascending ? result : !result
+        }
+    }
+
     /// Number of currently disabled variants.
     var disabledCount: Int {
         families.reduce(0) { $0 + $1.disabledVariants.count }
@@ -136,6 +226,7 @@ class PluginLibraryViewModel: ObservableObject {
         errorMessage = ""
         families = []
         pluginGroups = [:]
+        familyDiskSizes = [:]
 
         do {
             for try await plugin in runScannerStream() {
@@ -147,6 +238,26 @@ class PluginLibraryViewModel: ObservableObject {
 
         isLoading = false
         reloadProfiles()
+
+        // Refresh version cache with newly scanned versions
+        // Key by familyID (identifier root) — enables cross-format outdating
+        let entries = families.flatMap { family in
+            family.variants.map { (family.id, $0.info.version) }
+        }
+        outdatedFamilyIDs = versionCache.refresh(with: entries)
+
+        // Compute disk sizes in background after scan completes
+        Task { await computeAllDiskSizes() }
+    }
+
+    /// Pre-compute disk sizes for all families so sorting by size works.
+    private func computeAllDiskSizes() async {
+        var sizes: [String: Int64] = [:]
+        for family in families {
+            let size = await DiskFootprint.totalSize(for: family.variants.map(\.info.path))
+            sizes[family.id] = size
+        }
+        familyDiskSizes = sizes
     }
 
     /// Spawn `PluginScannerEngine` as a subprocess and stream each JSON line as it arrives.
@@ -261,44 +372,49 @@ class PluginLibraryViewModel: ObservableObject {
 
         // Suppress FSEvents-triggered auto-scan during our own disk changes.
         // Each toggle bumps the count; a delayed task decrements it.
+        // Use a generous window — macOS coalesces FSEvents over multiple seconds.
         autoScanSuppressionCount += 1
         Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
             autoScanSuppressionCount -= 1
         }
 
         let variants = enable ? family.disabledVariants : family.enabledVariants
 
-        for variant in variants {
-            let url = enable
-                ? URL(fileURLWithPath: variant.unusedPath ?? variant.info.path)
-                : URL(fileURLWithPath: variant.info.path)
-
-            do {
-                try togglePluginState(at: url, enable: enable)
-            } catch {
-                errorMessage = "Failed to \(enable ? "enable" : "disable") \(family.name): \(error.localizedDescription)"
-                return
-            }
-        }
-
-        currentActiveProfile = nil
-
-        // Update model in-memory instead of re-scanning
+        // 1. Optimistic update — flip model instantly.
+        var snapshots: [(index: Int, oldUnusedPath: String?)] = []
         if let idx = families.firstIndex(where: { $0.id == family.id }) {
             var updated = families[idx]
             for i in updated.variants.indices {
                 let variant = updated.variants[i]
                 let isDisabled = variant.unusedPath != nil
                 if enable ? isDisabled : !isDisabled {
+                    snapshots.append((i, variant.unusedPath))
                     let url = URL(fileURLWithPath: variant.info.path)
-                    let unusedDir = url.deletingLastPathComponent().appending(path: "(Unused)")
-                    updated.variants[i].unusedPath = enable
-                        ? nil
-                        : unusedDir.appendingPathComponent(url.lastPathComponent).path
+                    updated.variants[i].unusedPath = enable ? nil : disabledPath(for: url).path
                 }
             }
             families[idx] = updated
+        }
+
+        currentActiveProfile = nil
+
+        // 2. Perform the actual file moves in background, revert on failure.
+        for variant in variants {
+            let url = URL(fileURLWithPath: variant.info.path)
+            do {
+                try togglePluginState(at: url, enable: enable)
+            } catch {
+                if let idx = families.firstIndex(where: { $0.id == family.id }) {
+                    var updated = families[idx]
+                    for snap in snapshots {
+                        updated.variants[snap.index].unusedPath = snap.oldUnusedPath
+                    }
+                    families[idx] = updated
+                }
+                errorMessage = "Failed to \(enable ? "enable" : "disable") \(family.name): \(error.localizedDescription)"
+                return
+            }
         }
     }
 

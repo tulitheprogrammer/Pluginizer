@@ -14,10 +14,17 @@ struct PluginizerApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .onAppear {
                     library.attachObserver()
+                    // MenuBarExtra scene changes the activation policy to
+                    // .accessory, which prevents any window from becoming
+                    // key — keyboard input falls through to other apps.
+                    // Reset to .regular so keyboard events reach us.
+                    DispatchQueue.main.async {
+                        NSApp.setActivationPolicy(.regular)
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
                 }
                 .task { await library.scan() }
         }
-        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .toolbar) {
                 Button("Rescan Plugins") {

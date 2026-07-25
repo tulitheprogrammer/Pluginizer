@@ -2,10 +2,56 @@ import SwiftUI
 import PluginFileManager
 import PluginRegistry
 
-// MARK: - Sidebar Item
+// MARK: - NSSearchField Wrapper (avoids .searchable() responder-chain bug on macOS)
+
+private struct SearchField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = placeholder
+        field.delegate = context.coordinator
+        field.bezelStyle = .roundedBezel
+        field.translatesAutoresizingMaskIntoConstraints = false
+        return field
+    }
+
+    func updateNSView(_ nsView: NSSearchField, context: Context) {
+        nsView.stringValue = text
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    class Coordinator: NSObject, NSSearchFieldDelegate {
+        @Binding var text: String
+
+        init(text: Binding<String>) {
+            self._text = text
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSSearchField else { return }
+            text = field.stringValue
+        }
+    }
+}
+
+// MARK: - Display Mode
+
+/// Toggle between grid (card) and list (full-width row) layouts.
+private enum PluginDisplayMode: String, CaseIterable, Identifiable {
+    case grid
+    case list
+    var id: String { rawValue }
+}
 
 enum SidebarItem: Hashable, Identifiable {
     case allPlugins
+    case needsUpgrade
+    case duplicates
     case management
     case category(PluginCategory)
     case vendor(String)
@@ -13,6 +59,8 @@ enum SidebarItem: Hashable, Identifiable {
     var id: String {
         switch self {
         case .allPlugins:              "all"
+        case .needsUpgrade:            "needsUpgrade"
+        case .duplicates:              "duplicates"
         case .management:              "management"
         case .category(let cat):       "cat:\(cat.rawValue)"
         case .vendor(let name):        "vendor:\(name)"
@@ -22,6 +70,8 @@ enum SidebarItem: Hashable, Identifiable {
     var label: String {
         switch self {
         case .allPlugins:              "All Plugins"
+        case .needsUpgrade:            "Needs Upgrade"
+        case .duplicates:              "Duplicates"
         case .management:              "Management"
         case .category(let cat):       cat.displayName
         case .vendor(let name):        name
@@ -31,6 +81,8 @@ enum SidebarItem: Hashable, Identifiable {
     var icon: String {
         switch self {
         case .allPlugins:              "square.grid.3x2"
+        case .needsUpgrade:            "arrow.up.circle.badge.clock"
+        case .duplicates:              "square.on.square"
         case .management:              "tray.full"
         case .category(let cat):       cat.sfSymbol
         case .vendor:                  "building.2"
@@ -44,25 +96,108 @@ struct MainContentView: View {
     @EnvironmentObject private var library: PluginLibraryViewModel
     @State private var selectedItem: SidebarItem? = .allPlugins
     @State private var searchText = ""
+    @State private var sortOrder = PluginSortOrder()
     @State private var showSaveProfileAlert = false
     @State private var newProfileName = ""
     @State private var profileToDelete: String? = nil
+    @State private var displayMode: PluginDisplayMode = .grid
 
     var body: some View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
         } detail: {
-            detailView
+            VStack(spacing: 0) {
+                // Search bar — placed directly in the view hierarchy, NOT in toolbar
+                SearchField(text: $searchText, placeholder: "Search plugins by name or identifier…")
+                    .frame(maxWidth: .infinity, minHeight: 24)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+
+                detailView
+            }
+            .navigationTitle(detailTitle)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    sortMenu
+
+                    Picker("Display", selection: $displayMode) {
+                        Image(systemName: "square.grid.2x2")
+                            .tag(PluginDisplayMode.grid)
+                        Image(systemName: "list.bullet")
+                            .tag(PluginDisplayMode.list)
+                    }
+                    .pickerStyle(.segmented)
+                    .help("Switch between grid and list view")
+                }
+            }
         }
+        .onChange(of: sortOrder.field) { applySort() }
+        .onChange(of: sortOrder.direction) { applySort() }
+        .onChange(of: library.families.count) { applySort() }
+        .onChange(of: library.familyDiskSizes.count) { applySort() }
+    }
+
+    private var searchToolbarField: some View {
+        SearchField(text: $searchText, placeholder: "Search plugins by name or identifier…")
+            .frame(width: 200)
+    }
+
+    private var detailTitle: String {
+        let count = selectedItem == .management ? 0 : filteredFamilies.count
+        return count == 1 ? "1 Plugin" : "\(count) Plugins"
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(PluginSortField.allCases) { field in
+                Button {
+                    if sortOrder.field == field {
+                        sortOrder.direction = sortOrder.direction == .ascending ? .descending : .ascending
+                    } else {
+                        sortOrder.field = field
+                        sortOrder.direction = .ascending
+                    }
+                } label: {
+                    HStack {
+                        Text(field.rawValue)
+                        Spacer()
+                        if sortOrder.field == field {
+                            Image(systemName: sortOrder.direction.symbol)
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.caption)
+                Text(sortOrder.field.rawValue)
+                    .font(.caption)
+            }
+        }
+    }
+
+    private func applySort() {
+        guard selectedItem != .management else { return }
+        // If we're in a filtered category/vendor view, re-run the grouping with sort
+        library.sortFamilies(by: sortOrder)
     }
 
     // MARK: Sidebar
 
     private var sidebar: some View {
         List(selection: $selectedItem) {
+            if library.outdatedCount > 0 {
+                Section("Updates") {
+                    SidebarRow(item: .needsUpgrade, count: library.outdatedCount)
+                        .foregroundStyle(.orange)
+                }
+            }
+
             Section("Library") {
                 SidebarRow(item: .allPlugins, count: library.families.count)
+                SidebarRow(item: .duplicates, count: library.families.filter(\.isDuplicate).count)
                 SidebarRow(item: .management, count: 0)
             }
 
@@ -123,7 +258,6 @@ struct MainContentView: View {
         #if os(macOS)
         .listStyle(.sidebar)
         #endif
-        .searchable(text: $searchText, placement: .sidebar)
         .alert("Save Profile", isPresented: $showSaveProfileAlert) {
             TextField("Profile name", text: $newProfileName)
             Button("Save") {
@@ -186,10 +320,20 @@ struct MainContentView: View {
             } else if selectedItem == .management {
                 MainManagementWindow()
             } else {
-                GridInspectorView(
-                    families: filteredFamilies,
-                    searchText: searchText
-                )
+                switch displayMode {
+                case .grid:
+                    GridInspectorView(
+                        searchText: $searchText,
+                        families: filteredFamilies,
+                        diskSizes: library.familyDiskSizes
+                    )
+                case .list:
+                    ListInspectorView(
+                        searchText: $searchText,
+                        families: filteredFamilies,
+                        diskSizes: library.familyDiskSizes
+                    )
+                }
             }
         }
     }
@@ -199,6 +343,10 @@ struct MainContentView: View {
         switch selectedItem {
         case .none, .allPlugins, .management:
             source = library.families
+        case .needsUpgrade:
+            source = library.families.filter { library.outdatedFamilyIDs.contains($0.id) }
+        case .duplicates:
+            source = library.families.filter(\.isDuplicate)
         case .category(let cat):
             source = library.familiesByCategory[cat] ?? []
         case .vendor(let name):
@@ -323,14 +471,21 @@ private struct SidebarRow: View {
             Image(systemName: item.icon)
         }
         .tag(item)
+        .listRowSeparator(.hidden)
+        .listRowBackground(
+            item == .needsUpgrade
+                ? Color.orange.opacity(0.12)
+                : nil
+        )
     }
 }
 
 // MARK: - Grid Inspector View
 
 struct GridInspectorView: View {
+    @Binding var searchText: String
     let families: [PluginFamily]
-    let searchText: String
+    let diskSizes: [String: Int64]
 
     private let columns = [
         GridItem(.adaptive(minimum: 300, maximum: 380), spacing: 12)
@@ -344,25 +499,164 @@ struct GridInspectorView: View {
                     systemImage: searchText.isEmpty ? "square.grid.3x2" : "magnifyingglass",
                     description: Text(searchText.isEmpty
                         ? "Run a scan to discover installed plugins."
-                        : "No plugins match \"\(searchText)\".")
+                        : "No plugins match \"\(searchText)\"")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(families) { family in
-                        PluginCardView(family: family)
-                            .transition(.opacity)
+                        PluginCardView(family: family, diskBytes: diskSizes[family.id] ?? 0)
                     }
                 }
                 .padding()
-                .animation(.easeInOut(duration: 0.2), value: families.count)
+                .id(families.map(\.id).joined())
             }
         }
-        .navigationTitle(gridTitle)
+    }
+}
+
+// MARK: - List Inspector View
+
+/// Full-width list layout.
+struct ListInspectorView: View {
+    @Binding var searchText: String
+    let families: [PluginFamily]
+    let diskSizes: [String: Int64]
+
+    var body: some View {
+        ScrollView {
+            if families.isEmpty {
+                ContentUnavailableView(
+                    searchText.isEmpty ? "No Plugins" : "No Results",
+                    systemImage: searchText.isEmpty ? "list.bullet" : "magnifyingglass",
+                    description: Text(searchText.isEmpty
+                        ? "Run a scan to discover installed plugins."
+                        : "No plugins match \"\(searchText)\"")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LazyVStack(spacing: 8) {
+                    ForEach(families) { family in
+                        PluginListRowView(family: family, diskBytes: diskSizes[family.id] ?? 0)
+                    }
+                }
+                .padding()
+                .id(families.map(\.id).joined())
+            }
+        }
+    }
+}
+
+// MARK: - Plugin List Row View
+
+private struct PluginListRowView: View {
+    let family: PluginFamily
+    let diskBytes: Int64
+
+    @EnvironmentObject private var library: PluginLibraryViewModel
+
+    private var isOutdated: Bool {
+        library.outdatedFamilyIDs.contains(family.id)
     }
 
-    private var gridTitle: String {
-        families.count == 1 ? "1 Plugin" : "\(families.count) Plugins"
+    var body: some View {
+        HStack(spacing: 12) {
+            PluginThumbnail(family: family, size: 48)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(family.name)
+                    .font(.headline)
+                    .lineLimit(1)
+
+                Text(family.identifierRoot)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                if isOutdated {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.caption2)
+                        Text("Update available")
+                            .font(.caption2)
+                    }
+                    .foregroundStyle(.orange)
+                }
+            }
+            .frame(minWidth: 140, alignment: .leading)
+
+            HStack(spacing: 4) {
+                ForEach(Array(family.availableFormats).sorted(by: { $0.rawValue < $1.rawValue }), id: \.rawValue) { format in
+                    FormatBadge(format: format)
+                }
+            }
+
+            Spacer()
+
+            // Variants: status dot + format + version
+            HStack(spacing: 12) {
+                ForEach(Array(family.variants.enumerated()), id: \.offset) { _, variant in
+                    let variantLatest = isOutdated ? library.latestVersion(for: variant.info.identifier) : nil
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(variant.unusedPath == nil ? Color.green : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text(formatDisplayNameHelper(variant.info.format))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let latest = variantLatest {
+                            Text("v\(variant.info.version)  →  v\(latest)")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .monospacedDigit()
+                        } else {
+                            Text("v\(variant.info.version)")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+
+            Label {
+                Text(ByteCountFormatter.string(fromByteCount: diskBytes, countStyle: .file))
+                    .font(.caption)
+                    .monospacedDigit()
+            } icon: {
+                Image(systemName: "internaldrive")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(minWidth: 60, alignment: .trailing)
+
+            ToggleButton(
+                isOn: family.isFullyEnabled,
+                disabled: library.isDAWActive
+            ) {
+                Task { await library.toggleFamily(family, enable: !family.isFullyEnabled) }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(isOutdated ? Color.orange : Color(nsColor: .separatorColor), lineWidth: isOutdated ? 1.5 : 0.5)
+        )
+    }
+}
+
+private func formatDisplayNameHelper(_ format: PluginFormat) -> String {
+    switch format {
+    case .vst3: return "VST3"
+    case .au:   return "AU"
+    case .clap: return "CLAP"
+    case .waves: return "Waves"
     }
 }
 
@@ -370,21 +664,25 @@ struct GridInspectorView: View {
 
 struct PluginCardView: View {
     let family: PluginFamily
+    let diskBytes: Int64
 
     @EnvironmentObject private var library: PluginLibraryViewModel
-    @State private var diskBytes: Int64 = 0
+
+    private var isOutdated: Bool {
+        library.outdatedFamilyIDs.contains(family.id)
+    }
+
+    /// The cached latest version for this family.
+    private var latestCachedVersion: String? {
+        library.latestVersion(for: family.id)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header row
             HStack(alignment: .top, spacing: 10) {
-                // Category icon
-                Image(systemName: family.category.sfSymbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.accentColor)
-                    .frame(width: 32, height: 32)
-                    .background(Color.accentColor.opacity(0.12))
-                    .cornerRadius(6)
+                // Thumbnail or fallback category icon
+                PluginThumbnail(family: family, size: 64)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(family.name)
@@ -408,11 +706,24 @@ struct PluginCardView: View {
                 }
             }
 
+            // Outdated badge
+            if isOutdated, let latest = latestCachedVersion {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                    Text("Update v\(latest) available")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
+
             Divider()
 
             // Variant list (version + disk per variant)
             ForEach(Array(family.variants.enumerated()), id: \.offset) { _, variant in
-                VariantRow(variant: variant, diskBytes: diskBytes / Int64(max(family.variants.count, 1)))
+                let latest = isOutdated ? library.latestVersion(for: family.id) : nil
+                VariantRow(variant: variant, diskBytes: diskBytes / Int64(max(family.variants.count, 1)), latestVersion: latest)
             }
 
             // Footer: aggregated disk footprint + toggle
@@ -444,10 +755,38 @@ struct PluginCardView: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                .stroke(isOutdated ? Color.orange : Color(nsColor: .separatorColor), lineWidth: isOutdated ? 1.5 : 0.5)
         )
-        .task {
-            diskBytes = await DiskFootprint.totalSize(for: family.variants.map(\.info.path))
+    }
+}
+
+// MARK: - Plugin Thumbnail
+
+/// Displays a plugin's thumbnail image, falling back to the category SF Symbol.
+private struct PluginThumbnail: View {
+    let family: PluginFamily
+    let size: CGFloat
+
+    var body: some View {
+        // Grab the first variant's thumbnail path (all variants of a family
+        // share the same bundle structure; any enabled variant will do).
+        if let thumbPath = family.variants.first(where: { $0.unusedPath == nil })?.thumbnailPath
+            ?? family.variants.first?.thumbnailPath,
+           !thumbPath.isEmpty,
+           let nsImage = NSImage(contentsOfFile: thumbPath) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .cornerRadius(6)
+        } else {
+            // Fallback: category SF Symbol
+            Image(systemName: family.category.sfSymbol)
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundColor(.accentColor)
+                .frame(width: size, height: size)
+                .background(Color.accentColor.opacity(0.12))
+                .cornerRadius(6)
         }
     }
 }
@@ -457,6 +796,10 @@ struct PluginCardView: View {
 private struct VariantRow: View {
     let variant: ScannedPlugin
     let diskBytes: Int64
+    /// If non-nil, this variant has an update available to this version.
+    let latestVersion: String?
+
+    private var isOutdated: Bool { latestVersion != nil }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -470,10 +813,17 @@ private struct VariantRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Text("v\(variant.info.version)")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
+                if isOutdated, let latest = latestVersion {
+                    Text("v\(variant.info.version)  →  v\(latest)")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .monospacedDigit()
+                } else {
+                    Text("v\(variant.info.version)")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                }
             }
 
             Spacer()
@@ -578,13 +928,16 @@ private struct ToggleButton: View {
         .padding(4)
         .contentShape(Rectangle())
         .onTapGesture { action() }
-        .onHover { inside in
-            if inside {
+        #if os(macOS)
+        .onContinuousHover { phase in
+            switch phase {
+            case .active:
                 NSCursor.pointingHand.push()
-            } else {
+            case .ended:
                 NSCursor.pop()
             }
         }
+        #endif
         .opacity(disabled ? 0.5 : 1)
         .allowsHitTesting(!disabled)
     }
