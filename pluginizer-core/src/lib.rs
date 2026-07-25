@@ -8,7 +8,7 @@
 //! | [`plugin_path`]    | Standard search paths per platform |
 //! | [`plugin_info`]    | Metadata structs (`PluginInfo`, `ScannedPlugin`) |
 //! | [`daw_monitor`]    | DAW-process detection guard |
-//! | [`toggle`]         | Delta-based file mover (`(Unused)` sibling) |
+//! | [`toggle`]         | Move plugins to/from centralized disabled-store directory |
 //! | [`vendor_bundle`]  | Proprietary bundle handlers (Waves, etc.) |
 //! | [`plugin_registry`]| Family grouping, identifier normalisation |
 //! | [`plugin_set`]     | JSON-profile CRUD, delta computation, apply |

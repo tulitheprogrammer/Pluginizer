@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::plugin_format::PluginFormat;
 use crate::plugin_info::ScannedPlugin;
-use crate::toggle::{self, plugin_is_enabled, UNUSED_DIR_NAME};
+use crate::toggle::{self, plugin_is_enabled};
 
 // ---------------------------------------------------------------------------
 // PluginSetEntry
@@ -18,7 +18,7 @@ pub struct PluginSetEntry {
     pub format: PluginFormat,
     pub path: String,
     /// `true` → the plugin should be enabled (at its original location);
-    /// `false` → moved to `(Unused)`.
+    /// `false` → moved to the disabled directory.
     pub enabled: bool,
 }
 
@@ -441,7 +441,7 @@ mod tests {
                     format: PluginFormat::Au,
                     path: "/tmp/disabled.component".into(),
                 },
-                unused_path: Some("/tmp/(Unused)/disabled.component".into()),
+                unused_path: Some(toggle::disabled_path(std::path::Path::new("/tmp/disabled.component")).to_string_lossy().into_owned()),
             },
         ];
 

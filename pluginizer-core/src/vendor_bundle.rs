@@ -1,8 +1,7 @@
 use std::path::Path;
-use crate::toggle;
 use crate::plugin_format::PluginFormat;
 use crate::plugin_info::{PluginInfo, ScannedPlugin};
-use crate::toggle::UNUSED_DIR_NAME;
+use crate::toggle;
 
 // ---------------------------------------------------------------------------
 // Waves
@@ -52,10 +51,9 @@ impl WavesBundleHandler {
                         .unwrap_or("unknown")
                         .to_owned();
 
-                    let unused_dir = dir.join(UNUSED_DIR_NAME);
-                    let unused_path = unused_dir.join(path.file_name().unwrap());
-                    let unused = if unused_path.exists() {
-                        Some(unused_path.to_string_lossy().into_owned())
+                    let disabled = toggle::disabled_path(&path);
+                    let unused = if disabled.exists() {
+                        Some(disabled.to_string_lossy().into_owned())
                     } else {
                         None
                     };
@@ -69,6 +67,7 @@ impl WavesBundleHandler {
                             path: path.to_string_lossy().into_owned(),
                         },
                         unused_path: unused,
+                        thumbnail_path: None,
                     });
                 }
             }

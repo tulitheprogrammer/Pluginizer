@@ -4,8 +4,10 @@ use std::collections::HashSet;
 use crate::plugin_format::PluginFormat;
 use crate::plugin_info::{PluginInfo, ScannedPlugin};
 use crate::plugin_path::PluginPath;
-use crate::toggle::UNUSED_DIR_NAME;
+use crate::toggle;
 use crate::vendor_bundle::WavesBundleHandler;
+
+
 
 /// Recursive scanner that walks plugin directories, reads Info.plist files,
 /// and emits `ScannedPlugin` items.
@@ -15,7 +17,7 @@ impl Scanner {
     /// Perform a full scan of all standard directories and known vendor paths.
     ///
     /// Returns deduplicated (by absolute path) `ScannedPlugin` entries, with
-    /// Waves bundles appended at the end.
+    /// Waves bundles and disabled-directory plugins appended at the end.
     pub fn scan_all() -> Result<Vec<ScannedPlugin>, ScannerError> {
         let mut dirs = PluginPath::discover_directories();
         // Resolve symlinks
@@ -39,6 +41,10 @@ impl Scanner {
             }
         }
 
+        // Also scan the disabled directory so toggled-off plugins still
+        // appear in the list.  Paths are remapped to the original location.
+        Self::scan_disabled_and_remap(&mut all, &mut seen)?;
+
         // Waves bundles
         for plugin in WavesBundleHandler::scan() {
             let abs = &plugin.info.path;
@@ -48,6 +54,40 @@ impl Scanner {
         }
 
         Ok(all)
+    }
+
+    /// Walk the centralized disabled directory, remapping each discovered
+    /// bundle's path back to its original location.
+    fn scan_disabled_and_remap(
+        all: &mut Vec<ScannedPlugin>,
+        seen: &mut HashSet<String>,
+    ) -> Result<(), ScannerError> {
+        let disabled_root = toggle::disabled_dir();
+        if !disabled_root.exists() {
+            return Ok(());
+        }
+
+        for plugin in Self::scan_recursive(&disabled_root)? {
+            // The disabled path mirrors the original but rooted at disabled_dir
+            // and without the leading /.  Reconstruct the original.
+            let original = toggle::revert_disabled_path(std::path::Path::new(&plugin.info.path));
+
+            let remapped = ScannedPlugin {
+                info: crate::plugin_info::PluginInfo {
+                    path: original.to_string_lossy().into_owned(),
+                    ..plugin.info
+                },
+                unused_path: Some(plugin.info.path),  // disabled path
+                thumbnail_path: plugin.thumbnail_path,
+            };
+
+            let abs = remapped.info.path.clone();
+            if seen.insert(abs) {
+                all.push(remapped);
+            }
+        }
+
+        Ok(())
     }
 
     /// Recursively walk a directory and extract bundles with their Info.plist.
@@ -114,16 +154,16 @@ impl Scanner {
             _ => return None,
         };
 
-        let unused_path = {
-            let parent = bundle_path.parent()?;
-            let unused_dir = parent.join(UNUSED_DIR_NAME);
-            let unused_bundle = unused_dir.join(bundle_path.file_name()?);
-            if unused_bundle.exists() {
-                Some(unused_bundle.to_string_lossy().into_owned())
-            } else {
-                None
-            }
+        // Probe for a disabled copy in the centralized Pluginizer/Disabled/ directory.
+        let disabled = toggle::disabled_path(bundle_path);
+        let unused_path = if disabled.exists() {
+            Some(disabled.to_string_lossy().into_owned())
+        } else {
+            None
         };
+
+        // Look for a thumbnail image inside the bundle's Resources/.
+        let thumbnail_path = Self::find_thumbnail(bundle_path);
 
         Some(ScannedPlugin {
             info: PluginInfo {
@@ -134,7 +174,105 @@ impl Scanner {
                 path: bundle_path.to_string_lossy().into_owned(),
             },
             unused_path,
+            thumbnail_path,
         })
+    }
+
+    /// Search a bundle's Resources/ directory for a suitable thumbnail image.
+    ///
+    /// Image types: PNG and JPEG (common VST3/AU bundle formats).
+    ///
+    /// Priority:
+    /// 1. `snapshot@2x.png` or `snapshot@2x.jpg` — highest-res, common in modern VST3
+    /// 2. `snapshot.png` / `snapshot.jpg`
+    /// 3. Any file whose stem contains "snapshot" (case-insensitive)
+    /// 4. `icon.png` / `icon.jpg` (case-insensitive)
+    /// 5. Largest image ≥ 16 KB (avoids tiny toolbar icons)
+    /// 6. Largest image overall (no minimum size)
+    fn find_thumbnail(bundle_path: &Path) -> Option<String> {
+        let resources = bundle_path.join("Contents/Resources");
+        if !resources.is_dir() {
+            return None;
+        }
+
+        let entries: Vec<PathBuf> = std::fs::read_dir(&resources).ok()?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+
+        // Collect all image files (PNG + JPEG)
+        let images: Vec<&PathBuf> = entries.iter()
+            .filter(|p| {
+                p.extension().and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+                    .unwrap_or(false)
+            })
+            .collect();
+
+        if images.is_empty() {
+            return None;
+        }
+
+        // Helper: check stem predicate + valid image extension
+        let is_image_matching = |p: &Path, stem_pred: fn(&str) -> bool| -> bool {
+            let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+            stem_pred(name)
+                && (ext.eq_ignore_ascii_case("png")
+                    || ext.eq_ignore_ascii_case("jpg")
+                    || ext.eq_ignore_ascii_case("jpeg"))
+        };
+
+        // Priority 1: snapshot@2x
+        if let Some(p) = images.iter().find(|p| {
+            is_image_matching(p, |name| name.eq_ignore_ascii_case("snapshot@2x"))
+        }) {
+            return p.to_str().map(String::from);
+        }
+
+        // Priority 2: snapshot (standard)
+        if let Some(p) = images.iter().find(|p| {
+            is_image_matching(p, |name| name.eq_ignore_ascii_case("snapshot"))
+        }) {
+            return p.to_str().map(String::from);
+        }
+
+        // Priority 3: *snapshot* (contains "snapshot")
+        if let Some(p) = images.iter().find(|p| {
+            is_image_matching(p, |name| name.to_lowercase().contains("snapshot"))
+        }) {
+            return p.to_str().map(String::from);
+        }
+
+        // Priority 4: icon
+        if let Some(p) = images.iter().find(|p| {
+            is_image_matching(p, |name| name.eq_ignore_ascii_case("icon"))
+        }) {
+            return p.to_str().map(String::from);
+        }
+
+        // Priority 5: Largest image ≥ 16 KB
+        const MIN_THUMB_BYTES: u64 = 16_384;
+        let big_images: Vec<_> = images.iter()
+            .filter(|p| std::fs::metadata(p).ok().map(|m| m.len()).unwrap_or(0) >= MIN_THUMB_BYTES)
+            .collect();
+        if !big_images.is_empty() {
+            let largest = big_images.iter()
+                .max_by_key(|p| std::fs::metadata(p).ok().map(|m| m.len()).unwrap_or(0));
+            if let Some(p) = largest {
+                return p.to_str().map(String::from);
+            }
+        }
+
+        // Priority 6: Largest image (any size)
+        let largest = images.iter()
+            .max_by_key(|p| std::fs::metadata(p).ok().map(|m| m.len()).unwrap_or(0));
+        if let Some(p) = largest {
+            return p.to_str().map(String::from);
+        }
+
+        None
     }
 }
 

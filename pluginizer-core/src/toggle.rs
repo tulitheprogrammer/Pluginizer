@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 /// Errors that can occur during toggle operations.
@@ -21,36 +21,89 @@ pub enum ToggleError {
     InvalidBundle(String),
 }
 
-/// The `(Unused)` sibling directory name used to park disabled plugins.
+/// Legacy constant — the model still uses this name for the `unused_path` field.
 pub const UNUSED_DIR_NAME: &str = "(Unused)";
 
-/// Disables or re-enables a plugin bundle by moving it to/from an adjacent
-/// `(Unused)` directory.
+/// Platform-appropriate root for the disabled-plugins directory.
+///
+/// macOS:   `$HOME/Library/Application Support/Pluginizer/Disabled/`
+/// Linux:   `$HOME/.local/share/Pluginizer/Disabled/`
+/// Windows: `%APPDATA%/Pluginizer/Disabled/`
+/// Fallback: `/tmp/PluginizerDisabled/`
+pub fn disabled_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let mut p = PathBuf::from(home);
+            p.push("Library/Application Support/Pluginizer/Disabled");
+            return p;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let mut p = PathBuf::from(home);
+            p.push(".local/share/Pluginizer/Disabled");
+            return p;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let mut p = PathBuf::from(appdata);
+            p.push("Pluginizer/Disabled");
+            return p;
+        }
+    }
+    PathBuf::from("/tmp/PluginizerDisabled")
+}
+
+/// Mirror an absolute plugin path under the disabled directory.
+///
+/// `/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+///   → `disabled_dir()/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+pub fn disabled_path(source_path: &Path) -> PathBuf {
+    let abs = if source_path.is_absolute() {
+        // Strip the leading `/` (or drive letter on Windows).
+        source_path
+            .components()
+            .skip(1)
+            .collect::<PathBuf>()
+    } else {
+        source_path.to_path_buf()
+    };
+    disabled_dir().join(&abs)
+}
+
+/// Disables or re-enables a plugin bundle by moving it to/from the centralized
+/// `Pluginizer/Disabled/` directory.
 ///
 /// # Arguments
 /// * `source_path` — Absolute filesystem path to the plugin bundle
 ///   (`.vst3`, `.component`, `.clap`, `.bundle`).
-/// * `enable` — `false` → move *to* `(dir)/(Unused)/`; `true` → move *back from it*.
+/// * `enable` — `false` → move *to* the disabled directory; `true` → move *back from it*.
 pub fn toggle_plugin_state(source_path: &Path, enable: bool) -> Result<(), ToggleError> {
     if crate::daw_monitor::is_any_daw_running() {
         return Err(ToggleError::DawIsRunning);
     }
 
-    let parent = source_path
-        .parent()
-        .ok_or_else(|| ToggleError::InvalidBundle(source_path.to_string_lossy().into_owned()))?;
-
-    let unused_dir = parent.join(UNUSED_DIR_NAME);
-
     if enable {
-        // Re-enable: move from (dir)/(Unused)/bundle → original location
-        let file_name = source_path
-            .file_name()
-            .ok_or_else(|| ToggleError::InvalidBundle(source_path.to_string_lossy().into_owned()))?;
-        let move_from = unused_dir.join(file_name);
+        // Re-enable: move from disabled directory → original location
+        let move_from = disabled_path(source_path);
 
         if !move_from.exists() {
-            return Err(ToggleError::PluginNotFound(source_path.to_string_lossy().into_owned()));
+            return Err(ToggleError::PluginNotFound(
+                source_path.to_string_lossy().into_owned(),
+            ));
+        }
+
+        // Recreate the original parent directory if it was removed
+        if let Some(parent) = source_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| ToggleError::MoveFailed {
+                source: move_from.to_string_lossy().into_owned(),
+                destination: source_path.to_string_lossy().into_owned(),
+                io: e,
+            })?;
         }
 
         std::fs::rename(&move_from, source_path).map_err(|e| ToggleError::MoveFailed {
@@ -59,21 +112,22 @@ pub fn toggle_plugin_state(source_path: &Path, enable: bool) -> Result<(), Toggl
             io: e,
         })
     } else {
-        // Disable: move from original location → (dir)/(Unused)/bundle
+        // Disable: move from original location → disabled directory
         if !source_path.exists() {
-            return Err(ToggleError::PluginNotFound(source_path.to_string_lossy().into_owned()));
+            return Err(ToggleError::PluginNotFound(
+                source_path.to_string_lossy().into_owned(),
+            ));
         }
 
-        std::fs::create_dir_all(&unused_dir).map_err(|e| ToggleError::MoveFailed {
-            source: source_path.to_string_lossy().into_owned(),
-            destination: unused_dir.to_string_lossy().into_owned(),
-            io: e,
-        })?;
+        let move_to = disabled_path(source_path);
 
-        let file_name = source_path
-            .file_name()
-            .ok_or_else(|| ToggleError::InvalidBundle(source_path.to_string_lossy().into_owned()))?;
-        let move_to = unused_dir.join(file_name);
+        if let Some(parent) = move_to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| ToggleError::MoveFailed {
+                source: source_path.to_string_lossy().into_owned(),
+                destination: move_to.to_string_lossy().into_owned(),
+                io: e,
+            })?;
+        }
 
         std::fs::rename(source_path, &move_to).map_err(|e| ToggleError::MoveFailed {
             source: source_path.to_string_lossy().into_owned(),
@@ -83,21 +137,39 @@ pub fn toggle_plugin_state(source_path: &Path, enable: bool) -> Result<(), Toggl
     }
 }
 
-/// Check whether a plugin bundle is currently enabled by probing for an
-/// `(Unused)` sibling.
+/// Reconstruct the original plugin path from a path inside the disabled
+/// directory.
+///
+/// `disabled_dir()/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+///   → `/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+pub fn revert_disabled_path(path: &Path) -> PathBuf {
+    // disabled_path is already inside disabled_dir().  We need to prepend
+    // a `/` to get back the original absolute path.
+    let mut original = PathBuf::from("/");
+    // Walk every component after the disabled_dir() prefix.
+    // The disabled path structure is: disabled_dir() / Library / Audio / ...
+    // We just need to add a leading / to make it absolute again.
+    if let Ok(relative) = path.strip_prefix(disabled_dir()) {
+        for component in relative.components() {
+            original.push(component.as_os_str());
+        }
+    } else {
+        // Fallback — just return the input unchanged.
+        return path.to_path_buf();
+    }
+    original
+}
+
+/// Check whether a plugin bundle is currently enabled.
 ///
 /// Returns `Some(true)` / `Some(false)`, or `None` if the bundle is not found
 /// anywhere.
 pub fn plugin_is_enabled(path: &Path) -> Option<bool> {
     if path.exists() {
-        let unused = path.parent().unwrap().join(UNUSED_DIR_NAME)
-            .join(path.file_name().unwrap());
-        Some(!unused.exists())
+        Some(true)
     } else {
-        let parent = path.parent().unwrap();
-        let unused_dir = parent.join(UNUSED_DIR_NAME);
-        let unused_path = unused_dir.join(path.file_name().unwrap());
-        if unused_path.exists() {
+        let disabled = disabled_path(path);
+        if disabled.exists() {
             Some(false)
         } else {
             None
@@ -122,14 +194,16 @@ mod tests {
         // Disable
         toggle_plugin_state(&bundle, false).unwrap();
         assert!(!bundle.exists());
-        let unused = dir.join("(Unused)/TestPlugin.vst3");
-        assert!(unused.exists());
+        assert!(!dir.join("(Unused)/TestPlugin.vst3").exists());
+        assert!(!dir.join("(Unused)").exists());
+        // Plugin should be in the disabled directory
+        assert!(disabled_path(&bundle).exists());
         assert_eq!(plugin_is_enabled(&bundle), Some(false));
 
         // Enable
         toggle_plugin_state(&bundle, true).unwrap();
         assert!(bundle.exists());
-        assert!(!unused.exists());
+        assert!(!disabled_path(&bundle).exists());
         assert_eq!(plugin_is_enabled(&bundle), Some(true));
 
         fs::remove_dir_all(&dir).unwrap_or_default();
