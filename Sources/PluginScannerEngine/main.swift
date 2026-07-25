@@ -59,62 +59,81 @@ actor PluginScanner {
             format: format
         )
 
+        // Probe for a disabled copy in the centralized Pluginizer/Disabled/ directory.
+        let disabledURL = disabledPath(for: url)
+        let unusedPath = fm.fileExists(atPath: disabledURL.path) ? disabledURL.path : nil
+
+        // Capture file dates from the bundle's actual location
+        let resourceValues = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+
         let info = PluginInfo(
             name: name,
             identifier: identifier,
             version: version,
             format: format,
             path: url.path,
-            category: category
+            category: category,
+            creationDate: resourceValues?.creationDate,
+            modificationDate: resourceValues?.contentModificationDate
         )
 
-        // Check if toggled off — look for (dir) (Unused)/<name>
-        let parentDir = url.deletingLastPathComponent()
-        let unusedBundleURL = parentDir
-            .appending(path: "(Unused)")
-            .appendingPathComponent(url.lastPathComponent)
-        let unusedPath = fm.fileExists(atPath: unusedBundleURL.path) ? unusedBundleURL.path : nil
+        let thumbnailPath = PluginFileManager.findThumbnail(in: url)
 
-        return ScannedPlugin(info: info, unusedPath: unusedPath)
+        return ScannedPlugin(info: info, unusedPath: unusedPath, thumbnailPath: thumbnailPath)
     }
 
     /// Full scan entry point — prints each discovered plugin as a JSON line to stdout.
     func scanAll() async throws {
         var dirs = PluginPath.discoverDirectories()
-        // Resolve symlinks — directories may be symlinks to external volumes.
         dirs = dirs.map { $0.resolvingSymlinksInPath() }
-        var allPlugins: [URL] = []
-
-        // Collect all bundle URLs first (fast enumeration, no plist reads yet)
-        for dir in dirs where fm.fileExists(atPath: dir.path) {
-            let bundles = await scanRecursive(dir)
-            allPlugins.append(contentsOf: bundles)
-        }
-
-        // Deduplicate by absolute path — keep first occurrence, skip subsequent duplicates
-        var seen: Set<String> = []
-        var deduped: [URL] = []
-        for url in allPlugins {
-            let absPath = url.absoluteString
-            if !seen.contains(absPath) {
-                seen.insert(absPath)
-                deduped.append(url)
-            }
-        }
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
 
-        // Read plists one-by-one and emit each plugin immediately as a JSON line
-        for bundleURL in deduped {
-            if let plugin = await readPlist(at: bundleURL) {
+        var seenOriginalPaths: Set<String> = []
+
+        // 1. Standard plugin directories
+        for dir in dirs where fm.fileExists(atPath: dir.path) {
+            let bundles = await scanRecursive(dir)
+            for bundleURL in bundles {
+                guard let plugin = await readPlist(at: bundleURL) else { continue }
+                guard seenOriginalPaths.insert(plugin.info.path).inserted else { continue }
                 let data = try encoder.encode(plugin)
                 print(String(decoding: data, as: UTF8.self))
                 fflush(stdout)
             }
         }
 
-        // Also scan Waves proprietary bundles
+        // 2. Disabled directory — remap paths back to original
+        let disabledDir = disabledDirectory
+        if fm.fileExists(atPath: disabledDir.path) {
+            let bundles = await scanRecursive(disabledDir)
+            for bundleURL in bundles {
+                guard let plugin = await readPlist(at: bundleURL) else { continue }
+                let original = revertDisabledPath(bundleURL)
+                // Only emit if we haven't seen the original path yet
+                guard seenOriginalPaths.insert(original.path).inserted else { continue }
+                let remapped = ScannedPlugin(
+                    info: PluginInfo(
+                        name: plugin.info.name,
+                        identifier: plugin.info.identifier,
+                        version: plugin.info.version,
+                        format: plugin.info.format,
+                        path: original.path,
+                        category: plugin.info.category,
+                        creationDate: plugin.info.creationDate,
+                        modificationDate: plugin.info.modificationDate
+                    ),
+                    unusedPath: bundleURL.path,
+                    thumbnailPath: plugin.thumbnailPath
+                )
+                let data = try encoder.encode(remapped)
+                print(String(decoding: data, as: UTF8.self))
+                fflush(stdout)
+            }
+        }
+
+        // 3. Waves proprietary bundles
         for plugin in WavesDirectoryHandler().scan() {
             let data = try encoder.encode(plugin)
             print(String(decoding: data, as: UTF8.self))

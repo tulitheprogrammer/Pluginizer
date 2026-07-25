@@ -38,7 +38,7 @@ public protocol VendorBundleHandler {
 
 // MARK: - WavesBundleHandler
 
-/// Handles Waves plugin bundles under `/Library/Application Support/Waves/Plug-Ins V15` (and adjacent versions).
+/// Handles Waves plugin bundles under /Library/Application Support/Waves/Plug-Ins V15 (and adjacent versions).
 ///
 /// Waves stores bundles in a versioned directory tree such as:
 ///   Plug-Ins V15/audiounits/
@@ -53,7 +53,7 @@ public struct WavesBundleHandler: VendorBundleHandler {
     private var plugInBasePaths: [URL] {
         let appSupport = URL(fileURLWithPath: "/Library/Application Support")
         return (13...15).map { v in
-            appSupport.appending(path: "Waves/Plug-Ins V\(v)")
+            appSupport.appending(path: "Plug-Ins V\(v)")
         }
     }
 
@@ -79,32 +79,27 @@ public struct WavesBundleHandler: VendorBundleHandler {
 
     public func toggle(bundleAt sourceURL: URL, enable: Bool) throws {
         guard !isAnyDAWRunning() else { throw VendorBundleError.dawIsRunning }
-        guard fileManager.fileExists(atPath: sourceURL.path) else {
-            throw VendorBundleError.bundleNotFound(sourceURL)
-        }
 
-        let unusedDir = sourceURL.deletingLastPathComponent().appending(path: "(Unused)")
+        let fileManager = self.fileManager
 
         if enable {
-            let moveFrom = unusedDir.appendingPathComponent(sourceURL.lastPathComponent)
+            let moveFrom = disabledPath(for: sourceURL)
             guard fileManager.fileExists(atPath: moveFrom.path) else {
                 throw VendorBundleError.bundleNotFound(sourceURL)
             }
             do {
+                try fileManager.createDirectory(at: sourceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fileManager.moveItem(at: moveFrom, to: sourceURL)
             } catch {
                 throw VendorBundleError.toggleFailed(source: moveFrom, destination: sourceURL, error: error)
             }
         } else {
-            if !fileManager.fileExists(atPath: unusedDir.path) {
-                try fileManager.createDirectory(
-                    at: unusedDir,
-                    withIntermediateDirectories: true,
-                    attributes: nil
-                )
+            guard fileManager.fileExists(atPath: sourceURL.path) else {
+                throw VendorBundleError.bundleNotFound(sourceURL)
             }
-            let moveTo = unusedDir.appendingPathComponent(sourceURL.lastPathComponent)
+            let moveTo = disabledPath(for: sourceURL)
             do {
+                try fileManager.createDirectory(at: moveTo.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fileManager.moveItem(at: sourceURL, to: moveTo)
             } catch {
                 throw VendorBundleError.toggleFailed(source: sourceURL, destination: moveTo, error: error)
@@ -173,32 +168,27 @@ public struct UADBundleHandler: VendorBundleHandler {
 
     public func toggle(bundleAt sourceURL: URL, enable: Bool) throws {
         guard !isAnyDAWRunning() else { throw VendorBundleError.dawIsRunning }
-        guard fileManager.fileExists(atPath: sourceURL.path) else {
-            throw VendorBundleError.bundleNotFound(sourceURL)
-        }
 
-        let unusedDir = sourceURL.deletingLastPathComponent().appending(path: "(Unused)")
+        let fileManager = self.fileManager
 
         if enable {
-            let moveFrom = unusedDir.appendingPathComponent(sourceURL.lastPathComponent)
+            let moveFrom = disabledPath(for: sourceURL)
             guard fileManager.fileExists(atPath: moveFrom.path) else {
                 throw VendorBundleError.bundleNotFound(sourceURL)
             }
             do {
+                try fileManager.createDirectory(at: sourceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fileManager.moveItem(at: moveFrom, to: sourceURL)
             } catch {
                 throw VendorBundleError.toggleFailed(source: moveFrom, destination: sourceURL, error: error)
             }
         } else {
-            if !fileManager.fileExists(atPath: unusedDir.path) {
-                try fileManager.createDirectory(
-                    at: unusedDir,
-                    withIntermediateDirectories: true,
-                    attributes: nil
-                )
+            guard fileManager.fileExists(atPath: sourceURL.path) else {
+                throw VendorBundleError.bundleNotFound(sourceURL)
             }
-            let moveTo = unusedDir.appendingPathComponent(sourceURL.lastPathComponent)
+            let moveTo = disabledPath(for: sourceURL)
             do {
+                try fileManager.createDirectory(at: moveTo.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fileManager.moveItem(at: sourceURL, to: moveTo)
             } catch {
                 throw VendorBundleError.toggleFailed(source: sourceURL, destination: moveTo, error: error)

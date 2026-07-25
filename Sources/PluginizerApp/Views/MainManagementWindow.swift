@@ -33,8 +33,8 @@ struct OrphanedPlugin: Identifiable, Sendable {
     let reason: Reason
 
     enum Reason: Sendable, CustomStringConvertible {
-        /// Bundle sits in an `(Unused)` directory whose original sibling no longer exists.
-        case inUnusedDirectory(originalPath: String)
+        /// Bundle sits in the disabled directory whose original location no longer exists.
+        case orphaned(originalPath: String)
         /// Bundle lacks a valid Info.plist or required keys.
         case invalidBundle(missingKey: String)
         /// The file is not a recognised plugin bundle extension.
@@ -42,7 +42,7 @@ struct OrphanedPlugin: Identifiable, Sendable {
 
         var description: String {
             switch self {
-            case .inUnusedDirectory(let orig):
+            case .orphaned(let orig):
                 "Original location missing: \(orig)"
             case .invalidBundle(let key):
                 "Missing Info.plist key: \(key)"
@@ -459,7 +459,7 @@ extension MainManagementWindow {
         isAnalyzing = false
     }
 
-    /// Find orphaned plugin bundles: items in `(Unused)` directories whose
+    /// Find orphaned plugin bundles: items in the disabled directory whose
     /// original location no longer exists, plus bundles in standard plugin
     /// directories that are invalid or unreadable.
     private func scanOrphanedPlugins() async -> [OrphanedPlugin] {
@@ -493,33 +493,27 @@ private func scanOrphanedPluginsSync(dirs: [URL]) -> [OrphanedPlugin] {
     for root in dirs {
         guard fm.fileExists(atPath: root.path) else { continue }
 
-        // 1. Check (Unused) subdirectories for truly orphaned items
-        let unusedDir = root.appendingPathComponent("(Unused)")
-        if fm.fileExists(atPath: unusedDir.path),
-           let unusedItems = try? fm.contentsOfDirectory(
-               at: unusedDir, includingPropertiesForKeys: [.isSymbolicLinkKey],
+        // 1. Check the centralized disabled directory for orphaned items
+        let disabledDir = disabledDirectory
+        if fm.fileExists(atPath: disabledDir.path),
+           let contents = try? fm.contentsOfDirectory(
+               at: disabledDir, includingPropertiesForKeys: [.isSymbolicLinkKey],
                options: [.skipsHiddenFiles]
            ) {
-            for url in unusedItems {
-                let originalPath = root.appendingPathComponent(url.lastPathComponent)
-                // If the original doesn't exist, this item is orphaned
-                if !fm.fileExists(atPath: originalPath.path) {
-                    let info = try? url.resourceValues(forKeys: [.isSymbolicLinkKey])
-                    let isLink = info?.isSymbolicLink ?? false
+            for url in contents {
+                // Reconstruct the original path — it's the disabled path minus the disabled root + leading /
+                let relativePath = url.path.dropFirst(disabledDir.path.count)
+                let originalPath = URL(fileURLWithPath: "/\(relativePath)").standardized
 
-                    // Skip broken symlinks — handled by the symlink scanner
-                    if isLink {
-                        let target = (try? fm.destinationOfSymbolicLink(atPath: url.path)) ?? ""
-                        if !fm.fileExists(atPath: target) { continue }
-                    }
-
+                if !fm.fileExists(atPath: originalPath.path),
+                   fm.isExecutableFile(atPath: url.path) {
                     let (name, format) = extractBundleMeta(at: url)
                     results.append(OrphanedPlugin(
                         id: url.path,
                         path: url.path,
                         format: format,
                         name: name,
-                        reason: .inUnusedDirectory(originalPath: originalPath.path)
+                        reason: .orphaned(originalPath: originalPath.path)
                     ))
                 }
             }

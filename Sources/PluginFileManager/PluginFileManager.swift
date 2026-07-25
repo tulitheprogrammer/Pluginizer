@@ -59,6 +59,40 @@ public func isAnyDAWRunning() -> Bool {
 #endif
 }
 
+/// The root directory where disabled plugins are stored.
+/// `~/Library/Application Support/Pluginizer/Disabled/`,
+/// falling back to `/tmp/PluginizerDisabled/`.
+public var disabledDirectory: URL {
+    if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+        return support.appending(path: "Pluginizer/Disabled")
+    }
+    return URL(fileURLWithPath: "/tmp/PluginizerDisabled")
+}
+
+/// Mirrors an absolute plugin path under `disabledDirectory`, stripping the leading `/`.
+///
+/// `/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+///   → `disabledDirectory/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+public func disabledPath(for sourceURL: URL) -> URL {
+    let relative = sourceURL.path.dropFirst()  // strip leading /
+    return disabledDirectory.appending(path: String(relative))
+}
+
+/// Reconstruct the original plugin path from a path inside the disabled
+/// directory.
+///
+/// `disabledDirectory/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+///   → `/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+public func revertDisabledPath(_ disabledURL: URL) -> URL {
+    // The disabled path structure is: disabledDirectory / Library / Audio / ...
+    // Strip the disabled directory prefix and add a leading `/`.
+    let disabledRoot = disabledDirectory.path
+    let relative = disabledURL.path
+        .replacingOccurrences(of: disabledRoot, with: "")  // removes everything up to /Library/...
+        .trimmingPrefix("/")
+    return URL(fileURLWithPath: "/\(relative)")
+}
+
 // MARK: - PluginPath
 
 public enum PluginPath {
@@ -98,14 +132,20 @@ public struct PluginInfo: Codable, Sendable {
     public let path: String
     /// Functional category determined during scanning.
     public let category: PluginCategory
+    /// Bundle creation date (when the plugin was installed on this machine).
+    public let creationDate: Date?
+    /// Bundle content modification date.
+    public let modificationDate: Date?
 
-    public init(name: String, identifier: String, version: String, format: PluginFormat, path: String, category: PluginCategory = .unknown) {
+    public init(name: String, identifier: String, version: String, format: PluginFormat, path: String, category: PluginCategory = .unknown, creationDate: Date? = nil, modificationDate: Date? = nil) {
         self.name = name
         self.identifier = identifier
         self.version = version
         self.format = format
         self.path = path
         self.category = category
+        self.creationDate = creationDate
+        self.modificationDate = modificationDate
     }
 }
 
@@ -116,41 +156,40 @@ public struct ScannedPlugin: Codable, Sendable {
     public let info: PluginInfo
     /// Path of the `(Unused)` sibling if this plugin was toggled off.
     public var unusedPath: String?
+    /// Absolute path to a thumbnail image found inside the bundle's Resources directory.
+    public var thumbnailPath: String?
 
-    public init(info: PluginInfo, unusedPath: String?) {
+    public init(info: PluginInfo, unusedPath: String?, thumbnailPath: String? = nil) {
         self.info = info
         self.unusedPath = unusedPath
+        self.thumbnailPath = thumbnailPath
     }
 }
 
-/// Disables or re-enables a plugin bundle by moving it to/from an adjacent **"(Unused)"** directory.
+/// Disables or re-enables a plugin bundle by moving it to/from the centralized
+/// `Pluginizer/Disabled/` directory (outside any DAW scan paths).
 ///
 /// - Parameter sourceURL: The URL of the plugin bundle (.vst3, .component, .clap).
-/// - Parameter enable: `false` → move *to* `(dir) (Unused)`; `true` → move *back from it.*
+/// - Parameter enable: `false` → move *to* the disabled directory; `true` → move *back from it*.
 public func togglePluginState(at sourceURL: URL, enable: Bool) throws {
     guard !isAnyDAWRunning() else { throw PluginError.dawIsRunning }
 
     let fm = FileManager.default
-    guard fm.fileExists(atPath: sourceURL.path) else {
-        throw PluginError.pluginNotFound(sourceURL)
-    }
-
-    // The "Unused" sibling lives in the same parent directory.
-    let unusedDir = sourceURL.deletingLastPathComponent().appending(path: "(Unused)")
 
     if enable {
-        // Re-enable: move from (dir) (Unused)/bundle → original location
-        let moveFrom = unusedDir.appendingPathComponent(sourceURL.lastPathComponent)
+        let moveFrom = disabledPath(for: sourceURL)
         guard fm.fileExists(atPath: moveFrom.path) else {
             throw PluginError.invalidBundle(sourceURL)
         }
+        // Recreate the original parent directory if it was removed
+        try fm.createDirectory(at: sourceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: moveFrom, to: sourceURL)
     } else {
-        // Disable: move from original location → (dir) (Unused)/bundle
-        if !fm.fileExists(atPath: unusedDir.path) {
-            try fm.createDirectory(at: unusedDir, withIntermediateDirectories: true)
+        guard fm.fileExists(atPath: sourceURL.path) else {
+            throw PluginError.pluginNotFound(sourceURL)
         }
-        let moveTo = unusedDir.appendingPathComponent(sourceURL.lastPathComponent)
+        let moveTo = disabledPath(for: sourceURL)
+        try fm.createDirectory(at: moveTo.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: sourceURL, to: moveTo)
     }
 }
@@ -161,7 +200,7 @@ public func togglePluginState(at sourceURL: URL, enable: Bool) throws {
 /// for `.bundle` items and wraps them as `ScannedPlugin` entries with format `.waves`.
 ///
 /// Waves bundles do not carry standard `Info.plist` files, so versions are not available.
-/// Toggle uses the same `(Unused)` sibling directory strategy as standard plugins.
+/// Toggle uses the centralized `Pluginizer/Disabled/` directory for disabled state.
 public struct WavesDirectoryHandler {
     public init() {}
     private let fm = FileManager.default
@@ -189,23 +228,105 @@ public struct WavesDirectoryHandler {
                 for url in items where url.pathExtension == "bundle" {
                     let name = url.deletingPathExtension().lastPathComponent
                     let identifier = "com.waves.\(name)"
-                    let unusedDir = dir.appending(path: "(Unused)")
-                    let unusedPath = unusedDir.appendingPathComponent(url.lastPathComponent)
+                    let disabledURL = disabledPath(for: url)
 
+                    let resourceValues = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
                     let info = PluginInfo(
                         name: name,
                         identifier: identifier,
                         version: "—",
                         format: .waves,
-                        path: url.path
+                        path: url.path,
+                        creationDate: resourceValues?.creationDate,
+                        modificationDate: resourceValues?.contentModificationDate
                     )
                     results.append(ScannedPlugin(
                         info: info,
-                        unusedPath: fm.fileExists(atPath: unusedPath.path) ? unusedPath.path : nil
+                        unusedPath: fm.fileExists(atPath: disabledURL.path) ? disabledURL.path : nil,
+                        thumbnailPath: findThumbnail(in: url)
                     ))
                 }
             }
         }
         return results
     }
+}
+
+// MARK: - Thumbnail Discovery
+
+/// Search a bundle's Resources/ directory for a suitable thumbnail image.
+///
+/// Image types: PNG and JPEG (common in VST3/AU bundles).
+///
+/// Priority:
+/// 1. `snapshot@2x.png` or `snapshot@2x.jpg` — highest-res, common in modern VST3
+/// 2. `snapshot.png` / `snapshot.jpg`
+/// 3. Any file whose name contains "snapshot" (case-insensitive)
+/// 4. `icon.png` / `icon.jpg` (case-insensitive)
+/// 5. Largest image ≥ 16 KB (avoids tiny toolbar icons)
+/// 6. Largest image overall (no minimum size)
+public func findThumbnail(in bundleURL: URL) -> String? {
+    let resources = bundleURL.appendingPathComponent("Contents/Resources")
+    guard FileManager.default.fileExists(atPath: resources.path),
+          let items = try? FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: [.fileSizeKey], options: []) else {
+        return nil
+    }
+
+    let images = items.filter { url in
+        let ext = url.pathExtension.lowercased()
+        return ext == "png" || ext == "jpg" || ext == "jpeg"
+    }
+    guard !images.isEmpty else { return nil }
+
+    // Priority 1: snapshot@2x
+    if let match = images.first(where: {
+        $0.deletingPathExtension().lastPathComponent.lowercased() == "snapshot@2x"
+    }) {
+        return match.path
+    }
+
+    // Priority 2: snapshot
+    if let match = images.first(where: {
+        $0.deletingPathExtension().lastPathComponent.lowercased() == "snapshot"
+    }) {
+        return match.path
+    }
+
+    // Priority 3: *snapshot*
+    if let match = images.first(where: {
+        $0.deletingPathExtension().lastPathComponent.lowercased().contains("snapshot")
+    }) {
+        return match.path
+    }
+
+    // Priority 4: icon
+    if let match = images.first(where: {
+        $0.deletingPathExtension().lastPathComponent.lowercased() == "icon"
+    }) {
+        return match.path
+    }
+
+    // Priority 5: Largest image ≥ 16 KB
+    let big = images.filter { url in
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return size >= 16_384
+    }
+    if let largest = try? big.max(by: { a, b in
+        let aSize = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let bSize = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return aSize < bSize
+    }) {
+        return largest.path
+    }
+
+    // Priority 6: Largest image (any size)
+    if let largest = try? images.max(by: { a, b in
+        let aSize = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let bSize = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return aSize < bSize
+    }) {
+        return largest.path
+    }
+
+    return nil
 }

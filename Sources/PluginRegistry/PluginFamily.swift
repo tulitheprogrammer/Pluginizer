@@ -39,6 +39,11 @@ public struct PluginFamily: Codable, Sendable, Identifiable {
         variants.allSatisfy { $0.unusedPath == nil }
     }
 
+    /// `true` when this plugin exists in more than one format.
+    public var isDuplicate: Bool {
+        variants.count > 1
+    }
+
     /// The subset of variants that are currently disabled.
     public var disabledVariants: [ScannedPlugin] {
         variants.filter { $0.unusedPath != nil }

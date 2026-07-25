@@ -340,19 +340,16 @@ public enum PluginSetError: Error, LocalizedError {
 
 // MARK: - Private helpers
 
-/// Check whether a plugin bundle is currently enabled by probing for an
-/// `(Unused)` sibling.
+/// Check whether a plugin bundle is currently enabled by checking the
+/// centralized `Pluginizer/Disabled/` directory.
 ///
 /// - Returns: `true` when the plugin sits at its original location (enabled).
 /// - Throws: `PluginSetError.EntryFailure` if the bundle doesn't exist.
 private func pluginIsEnabled(at url: URL) throws -> Bool {
     let fm = FileManager.default
     guard fm.fileExists(atPath: url.path) else {
-        // The bundle might be in the (Unused) directory — check there.
-        let parent = url.deletingLastPathComponent()
-        let unusedDir = parent.appendingPathComponent("(Unused)")
-        let unusedURL = unusedDir.appendingPathComponent(url.lastPathComponent)
-        if fm.fileExists(atPath: unusedURL.path) {
+        let disabled = disabledPath(for: url)
+        if fm.fileExists(atPath: disabled.path) {
             return false
         }
         // Not found anywhere — this is an error from the caller's perspective.
@@ -364,7 +361,6 @@ private func pluginIsEnabled(at url: URL) throws -> Bool {
         )
     }
 
-    let unusedDir = url.deletingLastPathComponent().appendingPathComponent("(Unused)")
-    let unusedURL = unusedDir.appendingPathComponent(url.lastPathComponent)
-    return !fm.fileExists(atPath: unusedURL.path)
+    let disabled = disabledPath(for: url)
+    return !fm.fileExists(atPath: disabled.path)
 }
