@@ -1,8 +1,91 @@
 [
+  // ── Proxy Stack ────────────────────────────────
   {
-    "label": "Start Lore AI",
-    "command": "lore run --bg",
+    "label": "Start proxy stack",
+    "command": "./scripts/proxy-stack.sh",
+    "cwd": "$ZED_WORKTREE_ROOT",
     "use_new_terminal": true,
     "allow_concurrent_runs": false,
   },
+  {
+    "label": "Stop proxy stack",
+    "command": "./scripts/proxy-stack.sh stop",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+  },
+  // ── Native App ──────────────────────────────────────────
+  {
+    "label": "Run native app (PluginizerApp)",
+    "command": "swift run PluginizerApp",
+    // "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  {
+    "label": "Build native app",
+    "command": "swift build",
+    // "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  {
+    "label": "Run CLI scanner (PluginScannerEngine)",
+    "command": "swift run PluginScannerEngine",
+    // "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  {
+    "label": "Run Swift tests",
+    "command": "swift test",
+    // "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  // ── Rust Core ───────────────────────────────────────────
+  {
+    "label": "Build Rust lib (pluginizer-core)",
+    "command": "cargo build -p pluginizer-core",
+    // "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  {
+    "label": "Build all Rust (lib + tauri)",
+    "command": "cargo build",
+    // "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  // ── Tauri App ───────────────────────────────────────────
+  {
+    "label": "Tauri dev (desktop shell + webview)",
+    "command": "cargo tauri dev",
+    "cwd": "$ZED_WORKTREE_ROOT/src-tauri",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  {
+    "label": "Build Tauri app",
+    "command": "cargo tauri build",
+    "cwd": "$ZED_WORKTREE_ROOT/src-tauri",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  // ── Frontend ────────────────────────────────────────────
+  {
+    "label": "Frontend dev server (Vite :5173)",
+    "command": "npm run dev",
+    "cwd": "$ZED_WORKTREE_ROOT/frontend",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  },
+  {
+    "label": "Install frontend deps",
+    "command": "npm install && npm install @tauri-apps/api",
+    "cwd": "$ZED_WORKTREE_ROOT/frontend",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+  }
 ]

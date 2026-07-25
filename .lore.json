@@ -4,31 +4,11 @@
     "port": 3207
   },
   "model": {
-    "providerID": "deepseek",
-    "modelID": "deepseek-v4-flash"
+    "providerID": "openai",
+    "modelID": "v4-flash"
   },
-  "providers": {
-    "openai": {
-      "baseUrl": "http://localhost:11434/v1",
-      "apiKey": "ollama"
-    },
-    "deepseek": {
-      "baseUrl": "https://api.deepseek.com/v1",
-      "apiKey": "your-deepseek-api-key"
-    }
-  },
-  "workers": {
-    "distill": {
-      "enabled": true,
-      "providerID": "openai",
-      "modelID": "qwen2.5-coder:7b",
-      "baseUrl": "http://localhost:11434/v1"
-    },
-    "curator": {
-      "enabled": true,
-      "providerID": "openai",
-      "modelID": "robit/ornith:9b",
-      "baseUrl": "http://localhost:11434/v1"
-    }
+  "workerModel": {
+    "providerID": "openai",
+    "modelID": "llama3.1:8b"
   }
 }
