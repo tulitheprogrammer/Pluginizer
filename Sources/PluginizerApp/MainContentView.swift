@@ -583,6 +583,16 @@ private struct PluginListRowView: View {
                     }
                     .foregroundStyle(.orange)
                 }
+
+                if family.isDuplicate {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.on.square")
+                            .font(.caption2)
+                        Text("\(family.variants.count) formats")
+                            .font(.caption2)
+                    }
+                    .foregroundStyle(.purple)
+                }
             }
             .frame(minWidth: 140, alignment: .leading)
 
@@ -597,7 +607,7 @@ private struct PluginListRowView: View {
             // Variants: status dot + format + version
             HStack(spacing: 12) {
                 ForEach(Array(family.variants.enumerated()), id: \.offset) { _, variant in
-                    let variantLatest = isOutdated ? library.latestVersion(for: variant.info.identifier) : nil
+                    let variantLatest = isOutdated ? library.latestVersion(for: family.id) : nil
                     HStack(spacing: 4) {
                         Circle()
                             .fill(variant.unusedPath == nil ? Color.green : Color.orange)
@@ -646,7 +656,10 @@ private struct PluginListRowView: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isOutdated ? Color.orange : Color(nsColor: .separatorColor), lineWidth: isOutdated ? 1.5 : 0.5)
+                .stroke(
+                    isOutdated ? Color.orange : family.isDuplicate ? Color.purple.opacity(0.6) : Color(nsColor: .separatorColor),
+                    lineWidth: isOutdated || family.isDuplicate ? 1.5 : 0.5
+                )
         )
     }
 }
@@ -718,6 +731,18 @@ struct PluginCardView: View {
                 }
             }
 
+            // Duplicate indicator
+            if family.isDuplicate {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.on.square")
+                        .foregroundStyle(.purple)
+                        .font(.caption)
+                    Text("Installed in \(family.variants.count) formats")
+                        .font(.caption2)
+                        .foregroundStyle(.purple)
+                }
+            }
+
             Divider()
 
             // Variant list (version + disk per variant)
@@ -755,7 +780,10 @@ struct PluginCardView: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(isOutdated ? Color.orange : Color(nsColor: .separatorColor), lineWidth: isOutdated ? 1.5 : 0.5)
+                .stroke(
+                    isOutdated ? Color.orange : family.isDuplicate ? Color.purple.opacity(0.6) : Color(nsColor: .separatorColor),
+                    lineWidth: isOutdated || family.isDuplicate ? 1.5 : 0.5
+                )
         )
     }
 }
