@@ -1,5 +1,8 @@
 {
   "debug": true,
+  "distillation": {
+    "toolOutputMaxChars": 0
+  },
   "gateway": {
     "port": 3207
   },

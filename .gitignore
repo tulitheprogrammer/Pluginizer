@@ -44,3 +44,6 @@ logs/
 
 # Rust build articfacts
 target/
+
+# Lat.md cache / node modules
+lat.md/node_modules/
