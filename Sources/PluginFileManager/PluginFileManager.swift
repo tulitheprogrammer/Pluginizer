@@ -48,6 +48,7 @@ private let dawProcessNames = [
 ]
 
 /// Returns `true` if any known DAW process is currently running.
+// @lat: [[daw-monitor#DAW Detection]]
 public func isAnyDAWRunning() -> Bool {
 #if canImport(AppKit)
     let running = NSWorkspace.shared.runningApplications
@@ -73,6 +74,7 @@ public var disabledDirectory: URL {
 ///
 /// `/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
 ///   → `disabledDirectory/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+// @lat: [[toggle#disabled_path / disabledPath]]
 public func disabledPath(for sourceURL: URL) -> URL {
     let relative = sourceURL.path.dropFirst()  // strip leading /
     return disabledDirectory.appending(path: String(relative))
@@ -83,6 +85,7 @@ public func disabledPath(for sourceURL: URL) -> URL {
 ///
 /// `disabledDirectory/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
 ///   → `/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+// @lat: [[toggle#revert_disabled_path / revertDisabledPath]]
 public func revertDisabledPath(_ disabledURL: URL) -> URL {
     // The disabled path structure is: disabledDirectory / Library / Audio / ...
     // Strip the disabled directory prefix and add a leading `/`.
@@ -171,6 +174,7 @@ public struct ScannedPlugin: Codable, Sendable {
 ///
 /// - Parameter sourceURL: The URL of the plugin bundle (.vst3, .component, .clap).
 /// - Parameter enable: `false` → move *to* the disabled directory; `true` → move *back from it*.
+// @lat: [[architecture#Toggle Contract]]
 public func togglePluginState(at sourceURL: URL, enable: Bool) throws {
     guard !isAnyDAWRunning() else { throw PluginError.dawIsRunning }
 
@@ -265,6 +269,7 @@ public struct WavesDirectoryHandler {
 /// 4. `icon.png` / `icon.jpg` (case-insensitive)
 /// 5. Largest image ≥ 16 KB (avoids tiny toolbar icons)
 /// 6. Largest image overall (no minimum size)
+// @lat: [[thumbnails#Thumbnail Selection]]
 public func findThumbnail(in bundleURL: URL) -> String? {
     let resources = bundleURL.appendingPathComponent("Contents/Resources")
     guard FileManager.default.fileExists(atPath: resources.path),

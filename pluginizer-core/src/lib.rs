@@ -1,3 +1,4 @@
+// @lat: [[architecture#Module Map]]
 //! pluginizer-core: cross-platform audio-plugin management library.
 //!
 //! ## Modules

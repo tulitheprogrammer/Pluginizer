@@ -383,6 +383,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
 
+    // @lat: [[testing#Test Specifications#Core#PluginSet Save/Load Roundtrip]]
     #[test]
     fn test_save_and_load_roundtrip() {
         let dir = std::env::temp_dir().join("pluginizer_profile_test");
@@ -416,6 +417,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap_or_default();
     }
 
+    // @lat: [[testing#Test Specifications#Core#PluginSet Create from Plugins]]
     #[test]
     fn test_create_profile_from_plugins() {
         let dir = std::env::temp_dir().join("pluginizer_create_test");

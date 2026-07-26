@@ -35,6 +35,7 @@ actor PluginScanner {
     }
 
     /// Read Info.plist from a bundle and extract name, identifier, version, and category.
+    // @lat: [[thumbnails#Thumbnail Selection]]
     func readPlist(at url: URL) async -> ScannedPlugin? {
         let plistURL = url.appending(path: "Contents/Info.plist")
         guard let dict = NSDictionary(contentsOf: plistURL),
@@ -83,6 +84,7 @@ actor PluginScanner {
     }
 
     /// Full scan entry point — prints each discovered plugin as a JSON line to stdout.
+    // @lat: [[scanning#Full Scan Flow]]
     func scanAll() async throws {
         var dirs = PluginPath.discoverDirectories()
         dirs = dirs.map { $0.resolvingSymlinksInPath() }

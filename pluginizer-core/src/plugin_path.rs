@@ -100,12 +100,14 @@ fn dirs_home() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    // @lat: [[testing#Test Specifications#Core#PluginPath Returns Non-Empty]]
     #[test]
     fn discover_returns_non_empty_list() {
         let dirs = PluginPath::discover_directories();
         assert!(!dirs.is_empty(), "expected at least one search directory");
     }
 
+    // @lat: [[testing#Test Specifications#Core#PluginPath Contains Expected Format Dirs]]
     #[test]
     fn discover_contains_expected_format_subdirectories() {
         let dirs = PluginPath::discover_directories();

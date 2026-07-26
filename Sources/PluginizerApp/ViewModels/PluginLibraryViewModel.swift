@@ -221,6 +221,7 @@ class PluginLibraryViewModel: ObservableObject {
     private var pluginGroups: [String: [ScannedPlugin]] = [:]
     private let decoder = JSONDecoder()
 
+    // @lat: [[scanning#Full Scan Flow]]
     func scan() async {
         isLoading = true
         errorMessage = ""
@@ -261,6 +262,7 @@ class PluginLibraryViewModel: ObservableObject {
     }
 
     /// Spawn `PluginScannerEngine` as a subprocess and stream each JSON line as it arrives.
+    // @lat: [[scanning#Subprocess IPC (Swift)]]
     private func runScannerStream() -> AsyncThrowingStream<ScannedPlugin, Error> {
         AsyncThrowingStream { continuation in
             Task {
@@ -364,6 +366,7 @@ class PluginLibraryViewModel: ObservableObject {
 
     // MARK: Toggle
 
+    // @lat: [[architecture#Toggle Contract]]
     func toggleFamily(_ family: PluginFamily, enable: Bool) async {
         guard !isAnyDAWRunning() else {
             errorMessage = "A DAW is currently running. Please close it first."

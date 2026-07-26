@@ -62,6 +62,7 @@ pub fn disabled_dir() -> PathBuf {
 ///
 /// `/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
 ///   → `disabled_dir()/Library/Audio/Plug-Ins/VST3/ValhallaRoom.vst3`
+// @lat: [[toggle#disabled_path / disabledPath]]
 pub fn disabled_path(source_path: &Path) -> PathBuf {
     let abs = if source_path.is_absolute() {
         // Strip the leading `/` (or drive letter on Windows).
@@ -182,6 +183,7 @@ mod tests {
     use super::*;
     use std::fs;
 
+    // @lat: [[testing#Test Specifications#Core#Toggle Roundtrip]]
     #[test]
     fn test_enable_disable_roundtrip() {
         let dir = std::env::temp_dir().join("pluginizer_toggle_test");

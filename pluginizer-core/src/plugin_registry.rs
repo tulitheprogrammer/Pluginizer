@@ -127,18 +127,21 @@ mod tests {
         }
     }
 
+    // @lat: [[testing#Test Specifications#Core#Identifier Root Strips Suffix]]
     #[test]
     fn test_identifier_root_strips_suffix() {
         assert_eq!(identifier_root("com.valhalla.ValhallaRoom.vst3"), "com.valhalla.ValhallaRoom");
         assert_eq!(identifier_root("com.u-he.Diva.au"), "com.u-he.Diva");
     }
 
+    // @lat: [[testing#Test Specifications#Core#Normalized Display Name]]
     #[test]
     fn test_normalized_display_name() {
         assert_eq!(normalized_display_name("ValhallaRoom (VST3)"), "ValhallaRoom");
         assert_eq!(normalized_display_name("Diva (AU)"), "Diva");
     }
 
+    // @lat: [[testing#Test Specifications#Core#Registry Groups Multi-Format]]
     #[test]
     fn test_registry_groups_multi_format() {
         let plugins = vec![

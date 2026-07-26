@@ -18,6 +18,7 @@ impl Scanner {
     ///
     /// Returns deduplicated (by absolute path) `ScannedPlugin` entries, with
     /// Waves bundles and disabled-directory plugins appended at the end.
+    // @lat: [[scanning#Full Scan Flow]]
     pub fn scan_all() -> Result<Vec<ScannedPlugin>, ScannerError> {
         let mut dirs = PluginPath::discover_directories();
         // Resolve symlinks
@@ -58,6 +59,7 @@ impl Scanner {
 
     /// Walk the centralized disabled directory, remapping each discovered
     /// bundle's path back to its original location.
+    // @lat: [[scanning#Disabled-Directory Walk]]
     fn scan_disabled_and_remap(
         all: &mut Vec<ScannedPlugin>,
         seen: &mut HashSet<String>,
@@ -127,6 +129,7 @@ impl Scanner {
     }
 
     /// Read Info.plist from a bundle and extract name, identifier, version.
+    // @lat: [[thumbnails#Thumbnail Selection]]
     fn read_plist(bundle_path: &Path) -> Option<ScannedPlugin> {
         let plist_path = bundle_path.join("Contents/Info.plist");
 
@@ -304,6 +307,7 @@ pub enum ScannerError {
 mod tests {
     use super::*;
 
+    // @lat: [[testing#Test Specifications#Core#Scan Recursive Empty Dir]]
     #[test]
     fn test_scan_recursive_empty_dir() {
         let dir = std::env::temp_dir().join("pluginizer_scan_test");
