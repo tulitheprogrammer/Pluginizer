@@ -50,3 +50,8 @@ lat.md/node_modules/
 
 # lat.md validator cache
 lat.md/.cache/
+
+### Local AI/agent tooling (not part of the product)
+.litellm_config.yaml
+.lore.json
+.lore.md

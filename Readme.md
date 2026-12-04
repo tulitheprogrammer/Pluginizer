@@ -2,11 +2,33 @@
 
 macOS plugin manager for **VST3**, **Audio Unit (AU)**, and **CLAP** audio plugins. Two delivery modes: a native SwiftUI app (ready now) and a Tauri desktop shell (needs frontend work).
 
+Pluginizer scans your plugin folders, groups every format of a product into one entry, and lets you disable, adopt, or install plugins. It drives vendors' **own** installers rather than repackaging their binaries, so authorisation and receipts stay with the vendor.
+
+## Features
+
+- **Scan** VST3, AU, CLAP, and Waves plugins, including disabled ones
+- **Group** formats of the same product into a single family
+- **Disable / enable** without moving files out of the plugin path permanently
+- **Vendor attribution** across 10 vendors, with adoption records that write no files
+- **Integrity checks** for missing, relocated, and silently reinstalled plugins
+- **Managers sidebar** linking to each vendor's official manager and badging real updates
+- **Assisted installs** with per-format selection and rollback
+
+## Install the app
+
+```sh
+./build_app.sh          # release build + package + ad-hoc sign
+open /Applications/Pluginizer.app
+```
+
+Requires macOS 14+ and Xcode 15+. The build is ad-hoc signed, which is fine for
+running locally; distributing to another Mac needs a Developer ID and notarisation.
+
 ## Clean Slate Setup
 
 ```sh
 # 1. Clone and enter the project
-git clone <repo-url> Pluginizer
+git clone https://github.com/tulitheprogrammer/Pluginizer.git
 cd Pluginizer
 
 # 2. Install system dependencies
@@ -172,30 +194,6 @@ cd src-tauri && cargo tauri dev      # Tauri desktop shell + webview
 | Tauri app              | `cd src-tauri && cargo tauri build`                         |
 | Swift tests            | `swift test`                                                |
 | Frontend deps          | `cd frontend && npm install && npm install @tauri-apps/api` |
-
----
-
-## AI Proxy Stack
-
-This project uses the **`perfect-ai-stack`** package — a Docker-based proxy stack from [`github.com/tulitheprogrammer/perfect-ai-stack`](https://github.com/tulitheprogrammer/perfect-ai-stack).
-
-```
-Zed → Lore AI Gateway (:3207) → LiteLLM (:4000) → Anthropic / OpenAI / Ollama (host)
-```
-
-```sh
-git clone git@github.com:tulitheprogrammer/perfect-ai-stack.git
-cd perfect-ai-stack
-bin/ai-stack wizard    # interactive setup
-bin/ai-stack start     # launch the stack
-```
-
-Or symlink the script globally:
-
-```sh
-ln -s /path/to/perfect-ai-stack/bin/ai-stack.sh ~/.local/bin/ai-stack
-ai-stack start
-```
 
 ---
 

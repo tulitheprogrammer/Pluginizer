@@ -1,0 +1,7 @@
+# Shell scripts must keep LF so they run on macOS and in CI.
+*.sh text eol=lf
+
+# Never diff binary output.
+*.png binary
+*.icns binary
+*.app binary
