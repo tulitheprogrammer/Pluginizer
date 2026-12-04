@@ -7,7 +7,9 @@ on:
 
 jobs:
   test:
-    runs-on: macos-14
+    # `macos-14` resolves to a label this account cannot use; macos-latest is
+    # the widely supported alias for the current macOS image.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
