@@ -79,7 +79,22 @@ class PluginLibraryViewModel: ObservableObject {
     /// Whether to filter and show only plugins that exist in multiple formats.
     @Published var showDuplicatesOnly = false
 
+    // MARK: Vendor migration state
+
+    /// Vendor manager apps detected on this machine.
+    @Published var detectedManagers: [ManagerApp] = []
+    /// Latest published version per manager, when the vendor exposes one.
+    @Published var managerUpdates: [VendorID: ManagerUpdateStatus] = [:]
+    /// Adopted plugin records, loaded from disk after each scan.
+    @Published var managedPlugins: [ManagedPlugin] = []
+    /// Per-vendor plugin counts from the most recent scan.
+    @Published var vendorCounts: [VendorID: Int] = [:]
+    /// Number of scanned plugins that no vendor could be attributed to.
+    @Published var unattributedCount = 0
+
     let profileManager = PluginSetManager()
+    private let managedPluginStore = ManagedPluginStore()
+    private let vendorDetector = VendorDetector()
     private let versionCache = VersionCache()
     private var dawMonitor: DAWProcessMonitor?
     private var fsObserver: FileSystemObserverService?
@@ -179,7 +194,12 @@ class PluginLibraryViewModel: ObservableObject {
 
     /// Sort families by the given sort order (assigns a new array to trigger publish).
     func sortFamilies(by order: PluginSortOrder) {
-        families = families.sorted { lhs, rhs in
+        setSortOrder(order)
+    }
+
+    /// Pure sort — returns a new array without mutating published state.
+    private func sorted(_ input: [PluginFamily], by order: PluginSortOrder) -> [PluginFamily] {
+        input.sorted { lhs, rhs in
             let result: Bool
             switch order.field {
             case .name:
@@ -221,6 +241,15 @@ class PluginLibraryViewModel: ObservableObject {
     private var pluginGroups: [String: [ScannedPlugin]] = [:]
     private let decoder = JSONDecoder()
 
+    /// Throttle for progressive UI updates during streaming.
+    ///
+    /// The scanner emits one JSON line per plugin (~450 on a full machine). Publishing
+    /// `families` on every line rebuilds and re-sorts the entire array and invalidates
+    /// the whole grid each time, which reads as flickering / multiple renders. Coalesce
+    /// updates to a fixed cadence, then always publish once more when the stream ends.
+    private var lastFamilyPublish = Date.distantPast
+    private static let familyPublishInterval: TimeInterval = 0.25
+
     // @lat: [[scanning#Full Scan Flow]]
     func scan() async {
         isLoading = true
@@ -237,8 +266,15 @@ class PluginLibraryViewModel: ObservableObject {
             errorMessage = error.localizedDescription
         }
 
+        // Flush any updates suppressed by the throttle before the post-scan work runs.
+        publishFamilies()
+        lastFamilyPublish = .distantPast
+
         isLoading = false
         reloadProfiles()
+
+        // Attribute scanned plugins to vendors and load adoption records.
+        refreshVendorState()
 
         // Refresh version cache with newly scanned versions
         // Key by familyID (identifier root) — enables cross-format outdating
@@ -259,6 +295,97 @@ class PluginLibraryViewModel: ObservableObject {
             sizes[family.id] = size
         }
         familyDiskSizes = sizes
+    }
+
+    // MARK: - Vendor adoption
+
+    /// Recompute vendor counts and reload adoption records from disk.
+    ///
+    /// Pure bookkeeping: reads the scan result and the store, never moves files.
+    private func refreshVendorState() {
+        detectedManagers = vendorDetector.detectManagers()
+        managedPlugins = (try? managedPluginStore.load()) ?? []
+
+        let allPlugins = families.flatMap(\.variants)
+        var counts: [VendorID: Int] = [:]
+        var unattributed = 0
+
+        for plugin in allPlugins {
+            if let attribution = vendorDetector.attribute(
+                identifier: plugin.info.identifier,
+                path: plugin.info.path
+            ) {
+                counts[attribution.vendor, default: 0] += 1
+            } else {
+                unattributed += 1
+            }
+        }
+
+        vendorCounts = counts
+        unattributedCount = unattributed
+    }
+
+    /// Adopt every plugin from `vendor` that is present in the current scan.
+    ///
+    /// Adoption records the plugin; it never relocates it, so vendor managers keep
+    /// working. Idempotent — re-adopting produces no changes.
+    func adoptPlugins(from vendor: VendorID) {
+        let plugins = families.flatMap(\.variants)
+        let plan = managedPluginStore.planAdoption(
+            of: plugins,
+            vendor: vendor,
+            detector: vendorDetector,
+            existing: managedPlugins
+        )
+
+        do {
+            managedPlugins = try managedPluginStore.apply(plan, to: managedPlugins)
+            if plan.isNoOp {
+                errorMessage = ""
+            }
+        } catch {
+            errorMessage = "Failed to adopt \(vendor.displayName) plugins: \(error.localizedDescription)"
+        }
+    }
+
+    /// Remove adoption records for a vendor without touching the plugins themselves.
+    func releaseAdoption(for vendor: VendorID) {
+        let remaining = managedPlugins.filter { $0.vendor != vendor }
+        do {
+            try managedPluginStore.save(remaining)
+            managedPlugins = remaining
+        } catch {
+            errorMessage = "Failed to release \(vendor.displayName): \(error.localizedDescription)"
+        }
+    }
+
+    /// `true` when every plugin of `vendor` in the current scan has been adopted.
+    /// Check every detected manager for a newer published build.
+    ///
+    /// Vendors without a reliable public version source report `.unknown` and never
+    /// badge, so a stale or missing feed cannot produce a false "update available".
+    func checkManagerUpdates() async {
+        let checker = ManagerUpdateChecker()
+        var results: [VendorID: ManagerUpdateStatus] = [:]
+
+        for manager in detectedManagers {
+            results[manager.vendor] = await checker.check(manager, installedVersion: manager.version)
+        }
+
+        managerUpdates = results
+    }
+
+    /// Vendors with a genuinely newer manager build published.
+    var managersWithUpdates: Int {
+        managerUpdates.values.filter {
+            if case .updateAvailable = $0 { return true }
+            return false
+        }.count
+    }
+
+    func isVendorFullyAdopted(_ vendor: VendorID) -> Bool {
+        let count = managedPluginStore.plugins(from: managedPlugins, vendor: vendor).count
+        return count > 0 && count >= (vendorCounts[vendor] ?? 0)
     }
 
     /// Spawn `PluginScannerEngine` as a subprocess and stream each JSON line as it arrives.
@@ -316,8 +443,30 @@ class PluginLibraryViewModel: ObservableObject {
 
         pluginGroups[key, default: []].append(plugin)
 
-        // Rebuild families from the accumulated groups
-        families = pluginGroups.values.map { variants in
+        // Publish at most every `familyPublishInterval` so the grid is not rebuilt
+        // and re-sorted once per scanned plugin.
+        guard Date().timeIntervalSince(lastFamilyPublish) >= Self.familyPublishInterval else { return }
+        lastFamilyPublish = Date()
+        publishFamilies()
+    }
+
+    /// Active sort order, applied when publishing families.
+    ///
+    /// Kept in the view model so the sort happens inside a single `families` write
+    /// instead of in a `.onChange` handler — the handler would publish `families` a
+    /// second time per update and double every re-render during a scan.
+    private(set) var sortOrder = PluginSortOrder()
+
+    /// Apply a new sort order and republish once.
+    func setSortOrder(_ order: PluginSortOrder) {
+        guard order.field != sortOrder.field || order.direction != sortOrder.direction else { return }
+        sortOrder = order
+        publishFamilies()
+    }
+
+    /// Rebuild the published `families` array from the incrementally built groups.
+    private func publishFamilies() {
+        let grouped = pluginGroups.values.map { variants in
             let first = variants.first!
             let root = identifierRoot(from: first.info.identifier)
             let norm = normalizedDisplayName(first.info.name)
@@ -327,7 +476,21 @@ class PluginLibraryViewModel: ObservableObject {
                 variants: variants.sorted { $0.info.format.rawValue < $1.info.format.rawValue }
             )
         }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        families = sorted(grouped, by: sortOrder)
+    }
+
+    // MARK: - Test hooks
+
+    /// Feed one plugin through the same path the scanner stream uses.
+    func ingestForTesting(_ plugin: ScannedPlugin) {
+        addPlugin(plugin)
+    }
+
+    /// Force the end-of-scan flush.
+    func flushForTesting() {
+        publishFamilies()
+        lastFamilyPublish = .distantPast
     }
 
     /// Find the compiled `PluginScannerEngine` binary.
@@ -556,9 +719,18 @@ package func vendorName(from identifierRoot: String) -> String {
         "soundtoys": "Soundtoys",
         "fabfilter": "FabFilter",
         "waves": "Waves",
+        "wavesaudio": "Waves",
         "ceremony": "Ceremony",
         "audiothing": "AudioThing",
         "xlnaudio": "XLN Audio",
+        "arturia": "Arturia",
+        "ujam": "UJAM",
+        "softube": "Softube",
+        "uvisoundsource": "UVI",
+        "8dio": "8dio",
+        "soundpaint": "8dio",
+        "spitfireaudio": "Spitfire Audio",
+        "thecrowhillcompany": "Crow Hill",
     ]
 
     return overrides[raw.lowercased()] ?? raw.prefix(1).uppercased() + raw.dropFirst()

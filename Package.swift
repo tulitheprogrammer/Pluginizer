@@ -25,11 +25,19 @@ let package = Package(
             path: "Sources/PluginizerApp",
             exclude: ["PluginizerApp.entitlements"]
         ),
+
+        .testTarget(
+            name: "PluginizerAppTests",
+            dependencies: ["PluginizerApp"],
+            path: "Tests/PluginizerAppTests"
+        ),
+
         .testTarget(
             name: "PluginFileManagerTests",
             dependencies: ["PluginFileManager"],
             path: "Tests/PluginFileManagerTests"
         ),
+
         .testTarget(
             name: "PluginRegistryTests",
             dependencies: ["PluginRegistry"],

@@ -1,48 +1,4 @@
 [
-  // ── Lat.md Knowledge Graph ──────────────────────
-  {
-    "label": "Lat.md: check all links and refs",
-    "command": "lat check",
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "use_new_terminal": true,
-    "allow_concurrent_runs": false,
-  },
-  {
-    "label": "Lat.md: semantic search",
-    "command": "lat search \"${ZED_INPUT:-query}\"",
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "use_new_terminal": true,
-    "allow_concurrent_runs": false,
-  },
-  {
-    "label": "Lat.md: locate section",
-    "command": "lat locate \"${ZED_INPUT:-section name}\"",
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "use_new_terminal": true,
-    "allow_concurrent_runs": false,
-  },
-  {
-    "label": "Lat.md: expand [[refs]] in prompt",
-    "command": "echo 'Copy this: lat expand \"$ZED_INPUT\"' && lat expand \"${ZED_INPUT:-prompt text with [[refs]]}\"",
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "use_new_terminal": true,
-    "allow_concurrent_runs": false,
-  },
-  // ── Proxy Stack ────────────────────────────────
-  {
-    "label": "Start proxy stack",
-    "command": "./scripts/proxy-stack.sh",
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "use_new_terminal": true,
-    "allow_concurrent_runs": false,
-  },
-  {
-    "label": "Stop proxy stack",
-    "command": "./scripts/proxy-stack.sh stop",
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "use_new_terminal": false,
-    "allow_concurrent_runs": false,
-  },
   // ── Native App ──────────────────────────────────────────
   {
     "label": "Run native app (PluginizerApp)",

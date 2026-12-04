@@ -38,41 +38,25 @@ public protocol VendorBundleHandler {
 
 // MARK: - WavesBundleHandler
 
-/// Handles Waves plugin bundles under /Library/Application Support/Waves/Plug-Ins V15 (and adjacent versions).
+/// Handles Waves plugin bundles.
 ///
-/// Waves stores bundles in a versioned directory tree such as:
-///   Plug-Ins V15/audiounits/
-///   Plug-Ins V15/vst3/
-///   Plug-Ins V14/…
-///   Plug-Ins V13/…
+/// Waves stores per-plugin payloads in versioned directories under
+/// `/Applications/Waves`, e.g. `/Applications/Waves/Plug-Ins V16/Brauer Motion.bundle`.
+/// Those payloads are loaded by `WaveShell*.vst3` rather than being scanned by
+/// the DAW directly. See [[vendor#Waves Bundle Handler]].
 public struct WavesBundleHandler: VendorBundleHandler {
 
     private let fileManager = FileManager.default
 
-    /// Versioned base directories to scan.
+    /// Versioned base directories to scan (newest first).
     private var plugInBasePaths: [URL] {
-        let appSupport = URL(fileURLWithPath: "/Library/Application Support")
-        return (13...15).map { v in
-            appSupport.appending(path: "Plug-Ins V\(v)")
-        }
+        WavesInstallation.versionDirectories
     }
-
-    /// Subdirectories under a Waves V{n} base that typically hold bundles.
-    private let subDirs = ["audiounits", "vst3", "vst", "strikes"]
 
     public func scanBundles() -> [URL] {
         var found: [URL] = []
-        for basePath in plugInBasePaths where fileManager.fileExists(atPath: basePath.path) {
-            for subDir in subDirs {
-                let dir = basePath.appending(path: subDir)
-                guard fileManager.fileExists(atPath: dir.path),
-                      let items = try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-                else { continue }
-
-                for url in items where url.pathExtension == "bundle" {
-                    found.append(url)
-                }
-            }
+        for basePath in plugInBasePaths {
+            found.append(contentsOf: WavesInstallation.bundles(in: basePath))
         }
         return found.sorted { $0.path < $1.path }
     }

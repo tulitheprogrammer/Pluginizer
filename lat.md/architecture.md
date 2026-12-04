@@ -31,6 +31,8 @@ The Rust library provides 9 modules, each with a Swift counterpart.
 | `toggle`          | `togglePluginState`                    | Move plugins to/from centralized disabled-store  |
 | `daw_monitor`     | `isAnyDAWRunning`                      | DAW-process detection guard                      |
 | `vendor_bundle`   | `WavesDirectoryHandler`                | Proprietary bundle handlers (Waves)              |
+| —                 | `VendorDetector`                       | Vendor attribution + manager-app detection      |
+| —                 | `ManagedPluginStore`                   | Adoption records, provenance, staleness         |
 | `plugin_registry` | `PluginRegistryResolver`               | Family grouping, identifier normalisation        |
 | `plugin_set`      | `PluginSetManager`                     | JSON-profile CRUD, delta computation, apply      |
 

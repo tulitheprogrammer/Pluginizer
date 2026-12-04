@@ -47,3 +47,6 @@ target/
 
 # Lat.md cache / node modules
 lat.md/node_modules/
+
+# lat.md validator cache
+lat.md/.cache/

@@ -22,4 +22,4 @@ Priority hierarchy (both Swift and Rust implementations match):
 Standard bundles and Waves bundles differ in thumbnail support.
 
 - Standard bundles (VST3, AU, CLAP): search `Contents/Resources/` inside the bundle
-- Waves bundles: skip thumbnail search (no standard Resources/ directory)
+- Waves bundles: skip thumbnail search (Resources/ holds component assets, not previews)

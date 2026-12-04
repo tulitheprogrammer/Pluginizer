@@ -48,15 +48,8 @@ pluginizer-core/            Rust library — scan, toggle, profiles (reused by T
 src-tauri/                  Tauri v2 Rust shell + IPC commands (needs frontend)
 frontend/                   React + Vite web frontend (scaffolded, needs Tauri bindings)
 
-scripts/
-└── proxy-stack.sh          Start/stop/log the AI proxy stack (Lore+Headroom+LiteLLM)
-
-docs/
-└── ai-proxy-stack-setup.md Full guide for the AI proxy architecture
-
 Package.swift               Swift Package Manager (native app)
 Cargo.toml                  Rust workspace (members: pluginizer-core, src-tauri)
-.litellm_config.yaml        LiteLLM model routing config
 .lore.json                  Lore AI Gateway config
 .lore.md                    Lore-managed long-term knowledge
 ```
@@ -184,25 +177,38 @@ cd src-tauri && cargo tauri dev      # Tauri desktop shell + webview
 
 ## AI Proxy Stack
 
-This project includes a three-proxy AI stack that sits between **Zed Editor** and your AI models:
+This project uses the **`perfect-ai-stack`** package — a Docker-based proxy stack from [`github.com/tulitheprogrammer/perfect-ai-stack`](https://github.com/tulitheprogrammer/perfect-ai-stack).
 
 ```
-Zed → Lore AI Gateway (:3207) → Headroom (:8787) → LiteLLM (:4000) → DeepSeek API / Ollama
+Zed → Lore AI Gateway (:3207) → LiteLLM (:4000) → Anthropic / OpenAI / Ollama (host)
 ```
-
-- **Lore AI Gateway** — context injection, session tracking, budget monitor, async worker dispatch
-- **Headroom AI Proxy** — rate limiting, request logging (optional — can be skipped)
-- **LiteLLM** — model routing, API key management, cost tracking
-
-**Quick start:**
 
 ```sh
-./scripts/proxy-stack.sh          # start all proxies
-./scripts/proxy-stack.sh stop     # kill all
-./scripts/proxy-stack.sh logs     # follow logs
+git clone git@github.com:tulitheprogrammer/perfect-ai-stack.git
+cd perfect-ai-stack
+bin/ai-stack wizard    # interactive setup
+bin/ai-stack start     # launch the stack
 ```
 
-See [`docs/ai-proxy-stack-setup.md`](docs/ai-proxy-stack-setup.md) for the full setup guide.
+Or symlink the script globally:
+
+```sh
+ln -s /path/to/perfect-ai-stack/bin/ai-stack.sh ~/.local/bin/ai-stack
+ai-stack start
+```
+
+---
+
+## lat.md Knowledge Graph
+
+This project uses [`lat.md`](https://www.npmjs.com/package/lat.md) for structured architecture, module, and test spec documentation. Specs live in `lat.md/` and are validated by `lat check`.
+
+**Add to another project:**
+
+```sh
+cd your-other-project
+ai-stack setup-lat
+```
 
 ---
 

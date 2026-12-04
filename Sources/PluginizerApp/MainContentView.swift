@@ -4,7 +4,7 @@ import PluginRegistry
 
 // MARK: - NSSearchField Wrapper (avoids .searchable() responder-chain bug on macOS)
 
-private struct SearchField: NSViewRepresentable {
+struct SearchField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
 
@@ -53,6 +53,9 @@ enum SidebarItem: Hashable, Identifiable {
     case needsUpgrade
     case duplicates
     case management
+    /// Dedicated list of official vendor manager apps and their download links.
+    case managers
+    case vendorApps
     case category(PluginCategory)
     case vendor(String)
 
@@ -62,6 +65,8 @@ enum SidebarItem: Hashable, Identifiable {
         case .needsUpgrade:            "needsUpgrade"
         case .duplicates:              "duplicates"
         case .management:              "management"
+        case .managers:                "managers"
+        case .vendorApps:              "vendorApps"
         case .category(let cat):       "cat:\(cat.rawValue)"
         case .vendor(let name):        "vendor:\(name)"
         }
@@ -73,6 +78,8 @@ enum SidebarItem: Hashable, Identifiable {
         case .needsUpgrade:            "Needs Upgrade"
         case .duplicates:              "Duplicates"
         case .management:              "Management"
+        case .managers:                "Managers"
+        case .vendorApps:              "Vendors"
         case .category(let cat):       cat.displayName
         case .vendor(let name):        name
         }
@@ -84,6 +91,8 @@ enum SidebarItem: Hashable, Identifiable {
         case .needsUpgrade:            "arrow.up.circle.badge.clock"
         case .duplicates:              "square.on.square"
         case .management:              "tray.full"
+        case .managers:                "shippingbox"
+        case .vendorApps:              "building.2.crop.circle"
         case .category(let cat):       cat.sfSymbol
         case .vendor:                  "building.2"
         }
@@ -100,6 +109,14 @@ struct MainContentView: View {
     @State private var showSaveProfileAlert = false
     @State private var newProfileName = ""
     @State private var profileToDelete: String? = nil
+
+    // Sidebar section disclosure, persisted with @AppStorage so the layout survives
+    // relaunches. macOS 14's `Section(isExpanded:)` supplies the disclosure chevron.
+    @AppStorage("sidebar.updatesExpanded") private var updatesExpanded = true
+    @AppStorage("sidebar.libraryExpanded") private var libraryExpanded = true
+    @AppStorage("sidebar.categoriesExpanded") private var categoriesExpanded = true
+    @AppStorage("sidebar.vendorsExpanded") private var vendorsExpanded = true
+    @AppStorage("sidebar.profilesExpanded") private var profilesExpanded = true
     @State private var displayMode: PluginDisplayMode = .grid
 
     var body: some View {
@@ -132,10 +149,16 @@ struct MainContentView: View {
                 }
             }
         }
-        .onChange(of: sortOrder.field) { applySort() }
-        .onChange(of: sortOrder.direction) { applySort() }
-        .onChange(of: library.families.count) { applySort() }
-        .onChange(of: library.familyDiskSizes.count) { applySort() }
+        .onChange(of: sortOrder.field) { library.setSortOrder(sortOrder) }
+        .onChange(of: sortOrder.direction) { library.setSortOrder(sortOrder) }
+        // `families` is published already sorted by the view model; re-sorting here
+        // would write `families` a second time on every scan update and double
+        // every re-render. The disk-size map only affects the `.size` sort, which
+        // `sortFamilies` re-applies once sizes arrive.
+        .onChange(of: library.familyDiskSizes.count) {
+            guard sortOrder.field == .size else { return }
+            library.sortFamilies(by: sortOrder)
+        }
     }
 
     private var searchToolbarField: some View {
@@ -178,43 +201,54 @@ struct MainContentView: View {
         }
     }
 
-    private func applySort() {
-        guard selectedItem != .management else { return }
-        // If we're in a filtered category/vendor view, re-run the grouping with sort
-        library.sortFamilies(by: sortOrder)
-    }
-
     // MARK: Sidebar
 
     private var sidebar: some View {
         List(selection: $selectedItem) {
             if library.outdatedCount > 0 {
-                Section("Updates") {
-                    SidebarRow(item: .needsUpgrade, count: library.outdatedCount)
-                        .foregroundStyle(.orange)
+                Section(isExpanded: $updatesExpanded) {
+                    SidebarRow(
+                        item: .needsUpgrade,
+                        count: library.outdatedCount,
+                        tint: .orange
+                    )
+                } header: {
+                    Text("Updates")
                 }
             }
 
-            Section("Library") {
+            Section(isExpanded: $libraryExpanded) {
                 SidebarRow(item: .allPlugins, count: library.families.count)
                 SidebarRow(item: .duplicates, count: library.families.filter(\.isDuplicate).count)
                 SidebarRow(item: .management, count: 0)
+                SidebarRow(
+                    item: .managers,
+                    count: library.detectedManagers.count,
+                    badge: library.managersWithUpdates
+                )
+                SidebarRow(item: .vendorApps, count: library.detectedManagers.count)
+            } header: {
+                Text("Library")
             }
 
-            Section("Categories") {
+            Section(isExpanded: $categoriesExpanded) {
                 ForEach(library.categories, id: \.0) { cat, families in
                     SidebarRow(item: .category(cat), count: families.count)
                 }
+            } header: {
+                Text("Categories")
             }
 
-            Section("Vendors") {
+            Section(isExpanded: $vendorsExpanded) {
                 ForEach(library.vendors, id: \.0) { vendor, families in
                     SidebarRow(item: .vendor(vendor), count: families.count)
                 }
+            } header: {
+                Text("Vendors")
             }
 
             // Profiles section
-            Section("Profiles") {
+            Section(isExpanded: $profilesExpanded) {
                 if library.profileNames.isEmpty {
                     Text("No saved profiles")
                         .font(.caption)
@@ -253,6 +287,8 @@ struct MainContentView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.leading, 4)
+            } header: {
+                Text("Profiles")
             }
         }
         #if os(macOS)
@@ -319,6 +355,10 @@ struct MainContentView: View {
                 )
             } else if selectedItem == .management {
                 MainManagementWindow()
+            } else if selectedItem == .managers {
+                ManagersView()
+            } else if selectedItem == .vendorApps {
+                VendorManagementView()
             } else {
                 switch displayMode {
                 case .grid:
@@ -341,7 +381,7 @@ struct MainContentView: View {
     private var filteredFamilies: [PluginFamily] {
         let source: [PluginFamily]
         switch selectedItem {
-        case .none, .allPlugins, .management:
+        case .none, .allPlugins, .management, .managers, .vendorApps:
             source = library.families
         case .needsUpgrade:
             source = library.families.filter { library.outdatedFamilyIDs.contains($0.id) }
@@ -456,6 +496,10 @@ private struct SkeletonCard: View {
 private struct SidebarRow: View {
     let item: SidebarItem
     let count: Int
+    /// Trailing badge for actionable rows (e.g. pending manager updates).
+    var badge: Int = 0
+    /// Row tint. Kept as a parameter so no modifier wraps this view and steals the tag.
+    var tint: Color?
 
     var body: some View {
         Label {
@@ -470,6 +514,11 @@ private struct SidebarRow: View {
         } icon: {
             Image(systemName: item.icon)
         }
+        // The badge must be applied here, before `.tag`. Applying it outside this
+        // view wraps the row and the List loses the selection tag, so clicking the
+        // row does nothing.
+        .badge(badge)
+        .foregroundStyle(tint ?? Color.primary)
         .tag(item)
         .listRowSeparator(.hidden)
         .listRowBackground(

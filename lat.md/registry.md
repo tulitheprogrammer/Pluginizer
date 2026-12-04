@@ -54,3 +54,14 @@ Persists the highest version seen per family (keyed by identifier root) in a JSO
 ## Outdated Detection
 
 A family is marked outdated when at least one variant's version is lower than the cached latest version for its identifier root. The UI shows a badge on outdated families.
+
+## Progressive Publishing During Scan
+
+The scanner streams one JSON line per plugin (~450 on a full machine). Publishing the whole `families` array per line rebuilds and re-sorts it and invalidates the entire grid each time, which renders as flickering.
+
+Two rules keep scan-time rendering stable:
+
+1. **Coalesce.** `addPlugin` appends to `pluginGroups` and publishes at most once per `familyPublishInterval` (0.25 s). `scan()` always flushes once when the stream ends, so no plugin is lost to throttling.
+2. **Sort inside the publish, not in a view observer.** `publishFamilies()` applies `sortOrder` directly. A `.onChange(of: families.count)` handler that calls `sortFamilies` would write `families` a second time per update and double every re-render.
+
+Measured on a 450-plugin scan: **2 publishes** instead of 450.

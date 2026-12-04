@@ -8,7 +8,7 @@ Plugins are discovered from three sources in sequence.
 
 1. **Standard directories** — system + user for VST3, AU, CLAP (6 paths on macOS)
 2. **Disabled directory** — path-remapped to original locations
-3. **Waves bundles** — versioned `/Library/Application Support/Waves/Plug-Ins V{n}/` subdirectories
+3. **Waves bundles** — per-plugin payloads in versioned `/Applications/Waves/Plug-Ins V{n}/` directories
 
 ## Full Scan Flow
 

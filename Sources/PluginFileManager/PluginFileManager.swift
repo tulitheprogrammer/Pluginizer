@@ -198,61 +198,185 @@ public func togglePluginState(at sourceURL: URL, enable: Bool) throws {
     }
 }
 
+// MARK: - WavesInstallation
+
+/// Canonical on-disk layout of a Waves installation.
+///
+/// Waves splits each plugin into a per-plugin `Name.bundle` (wrapped by
+/// `WaveShell*.vst3` / `.component` / `.vst`) and stores those bundles in a
+/// **versioned** directory under `/Applications/Waves`:
+///
+///   /Applications/Waves/Plug-Ins V16/Brauer Motion.bundle
+///   /Applications/Waves/Plug-Ins V16/WavesLib1_16.7.33.framework
+///   /Applications/Waves/WaveShells V16/WaveShell1-VST3 16.7.vst3
+///
+/// Older installs (and the layout assumed by earlier revisions of this project)
+/// placed bundles in nested `audiounits` / `vst3` / `vst` subdirectories instead,
+/// so both shapes are probed.
+public enum WavesInstallation {
+    /// Highest Waves major version worth probing. Waves bumps this each release.
+    private static let newestVersion = 30
+    /// Newest version whose bundles still shipped in per-format subdirectories.
+    private static let newestNestedLayout = 10
+
+    /// Versioned base directories, newest first.
+    ///
+    /// Checks `/Applications/Waves` (current layout) and the legacy
+    /// `/Library/Application Support/Waves` location.
+    public static var versionDirectories: [URL] {
+        var roots = [URL(fileURLWithPath: "/Applications/Waves")]
+        roots.append(URL(fileURLWithPath: "/Library/Application Support/Waves"))
+
+        var dirs: [URL] = []
+        for root in roots {
+            for version in (1...newestVersion).reversed() {
+                let dir = root.appending(path: "Plug-Ins V\(version)")
+                if FileManager.default.fileExists(atPath: dir.path) {
+                    dirs.append(dir)
+                }
+            }
+        }
+        return dirs
+    }
+
+    /// Directory names that held `.bundle` items in the older nested layout.
+    private static let nestedSubdirectories = ["audiounits", "vst3", "vst", "strikes"]
+
+    /// All `.bundle` plugin payloads under a single versioned directory.
+    public static func bundles(in versionDirectory: URL) -> [URL] {
+        let fm = FileManager.default
+        var found: [URL] = []
+        var visited = Set<String>()
+
+        func collect(_ dir: URL) {
+            guard visited.insert(dir.path).inserted,
+                  let items = try? fm.contentsOfDirectory(
+                      at: dir,
+                      includingPropertiesForKeys: nil,
+                      options: [.skipsHiddenFiles]
+                  )
+            else { return }
+
+            for url in items where url.pathExtension == "bundle" {
+                found.append(url)
+            }
+        }
+
+        collect(versionDirectory)
+
+        let version = versionNumber(of: versionDirectory)
+        if let version, version <= newestNestedLayout {
+            for sub in nestedSubdirectories {
+                let dir = versionDirectory.appending(path: sub)
+                if fm.fileExists(atPath: dir.path) { collect(dir) }
+            }
+        }
+
+        return found.sorted { $0.path < $1.path }
+    }
+
+    /// Parse the `V{n}` suffix of a versioned directory name.
+    private static func versionNumber(of directory: URL) -> Int? {
+        let name = directory.lastPathComponent
+        guard let range = name.range(of: " V", options: .backwards) else { return nil }
+        return Int(name[range.upperBound...])
+    }
+
+    /// Read `Contents/Info.plist` from a Waves plugin bundle.
+    ///
+    /// Waves bundles *do* ship a standard Info.plist, e.g.
+    /// `CFBundleIdentifier = com.WavesAudio.Brauer Motion.16.7.33`,
+    /// `CFBundleShortVersionString = 16.7.33`. Older/partial installs may lack
+    /// it, so callers fall back to a name-derived identifier.
+    public static func readInfoPlist(in bundle: URL) -> NSDictionary? {
+        let plistURL = bundle.appending(path: "Contents/Info.plist")
+        return NSDictionary(contentsOf: plistURL)
+    }
+}
+
 // MARK: - WavesDirectoryHandler
 
-/// Scans Waves versioned plugin directories (e.g. `/Library/Application Support/Waves/Plug-Ins V{n}/`)
-/// for `.bundle` items and wraps them as `ScannedPlugin` entries with format `.waves`.
+/// Scans Waves versioned plugin directories for `.bundle` payloads and wraps
+/// them as `ScannedPlugin` entries with format `.waves`.
 ///
-/// Waves bundles do not carry standard `Info.plist` files, so versions are not available.
-/// Toggle uses the centralized `Pluginizer/Disabled/` directory for disabled state.
+/// Waves plugin payloads live outside the standard DAW scan paths (they are
+/// loaded by `WaveShell*.vst3`), so they must be discovered explicitly — see
+/// [[vendor#Waves Bundle Handler]]. Toggle uses the centralized
+/// [[toggle#Disabled Directory]] for disabled state.
 public struct WavesDirectoryHandler {
     public init() {}
     private let fm = FileManager.default
 
-    /// Versioned Waves base directories (V13 through V15).
-    private var basePaths: [URL] {
-        let appSupport = URL(fileURLWithPath: "/Library/Application Support")
-        return (13...15).map { appSupport.appending(path: "Waves/Plug-Ins V\($0)") }
-    }
-
-    /// Subdirectories inside each Waves version folder that hold `.bundle` items.
-    private let subDirs = ["audiounits", "vst3", "vst", "strikes"]
-
-    /// Scan all known Waves directories and return `ScannedPlugin` entries.
+    /// Scan all known Waves directories and return `ScannedPlugin` entries,
+    /// including bundles currently toggled off.
     public func scan() -> [ScannedPlugin] {
         var results: [ScannedPlugin] = []
+        var seen = Set<String>()
 
-        for base in basePaths where fm.fileExists(atPath: base.path) {
-            for sub in subDirs {
-                let dir = base.appending(path: sub)
-                guard fm.fileExists(atPath: dir.path),
-                      let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-                else { continue }
+        func append(_ url: URL, unusedPath: String?) {
+            guard seen.insert(url.path).inserted else { return }
+            results.append(makePlugin(at: url, unusedPath: unusedPath))
+        }
 
-                for url in items where url.pathExtension == "bundle" {
-                    let name = url.deletingPathExtension().lastPathComponent
-                    let identifier = "com.waves.\(name)"
-                    let disabledURL = disabledPath(for: url)
+        for versionDirectory in WavesInstallation.versionDirectories {
+            for bundle in WavesInstallation.bundles(in: versionDirectory) {
+                let disabledURL = disabledPath(for: bundle)
+                let unused = fm.fileExists(atPath: disabledURL.path) ? disabledURL.path : nil
+                append(bundle, unusedPath: unused)
+            }
+        }
 
-                    let resourceValues = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-                    let info = PluginInfo(
-                        name: name,
-                        identifier: identifier,
-                        version: "—",
-                        format: .waves,
-                        path: url.path,
-                        creationDate: resourceValues?.creationDate,
-                        modificationDate: resourceValues?.contentModificationDate
-                    )
-                    results.append(ScannedPlugin(
-                        info: info,
-                        unusedPath: fm.fileExists(atPath: disabledURL.path) ? disabledURL.path : nil,
-                        thumbnailPath: findThumbnail(in: url)
-                    ))
+        // Toggled-off Waves bundles sit in the disabled mirror under
+        // `<disabled>/Applications/Waves/Plug-Ins V{n}/...`; surface them at
+        // their original path so the library still lists them.
+        let disabledWavesRoot = disabledDirectory.appending(path: "Applications/Waves")
+        if fm.fileExists(atPath: disabledWavesRoot.path),
+           let versions = try? fm.contentsOfDirectory(
+               at: disabledWavesRoot,
+               includingPropertiesForKeys: nil,
+               options: [.skipsHiddenFiles]
+           ) {
+            for versionDirectory in versions where versionDirectory.lastPathComponent.hasPrefix("Plug-Ins V") {
+                for bundle in WavesInstallation.bundles(in: versionDirectory) {
+                    let original = revertDisabledPath(bundle)
+                    append(original, unusedPath: bundle.path)
                 }
             }
         }
+
         return results
+    }
+
+    /// Build a `ScannedPlugin` for a Waves bundle, preferring real Info.plist metadata.
+    private func makePlugin(at url: URL, unusedPath: String?) -> ScannedPlugin {
+        let fallbackName = url.deletingPathExtension().lastPathComponent
+        let plist = WavesInstallation.readInfoPlist(in: url)
+
+        let name = (plist?["CFBundleName"] as? String) ?? fallbackName
+        let identifier = (plist?["CFBundleIdentifier"] as? String) ?? "com.waves.\(fallbackName)"
+        let version = (plist?["CFBundleShortVersionString"] as? String)
+            ?? (plist?["CFBundleVersion"] as? String)
+            ?? "—"
+        let category = plist.map {
+            PluginCategory.detect(from: $0, name: name, identifier: identifier, format: .waves)
+        } ?? .unknown
+
+        let resourceValues = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        let info = PluginInfo(
+            name: name,
+            identifier: identifier,
+            version: version,
+            format: .waves,
+            path: url.path,
+            category: category,
+            creationDate: resourceValues?.creationDate,
+            modificationDate: resourceValues?.contentModificationDate
+        )
+        return ScannedPlugin(
+            info: info,
+            unusedPath: unusedPath,
+            thumbnailPath: findThumbnail(in: url)
+        )
     }
 }
 
@@ -316,7 +440,7 @@ public func findThumbnail(in bundleURL: URL) -> String? {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         return size >= 16_384
     }
-    if let largest = try? big.max(by: { a, b in
+    if let largest = big.max(by: { a, b in
         let aSize = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let bSize = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         return aSize < bSize
@@ -325,7 +449,7 @@ public func findThumbnail(in bundleURL: URL) -> String? {
     }
 
     // Priority 6: Largest image (any size)
-    if let largest = try? images.max(by: { a, b in
+    if let largest = images.max(by: { a, b in
         let aSize = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let bSize = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         return aSize < bSize
